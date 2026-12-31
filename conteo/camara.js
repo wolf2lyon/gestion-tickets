@@ -42,7 +42,7 @@ const Lector = (() => {
     const pedir = x => navigator.mediaDevices.getUserMedia({ audio: false, video: { ...v, ...x } });
     let s; try { s = await pedir(id ? { deviceId: { exact: id } } : { facingMode: { ideal: 'environment' } }); } catch (e) { if (!id) throw e; delete localStorage.lente; s = await pedir({ facingMode: { ideal: 'environment' } }); }
     pista = s.getVideoTracks()[0]; video.srcObject = s; await video.play();
-    const c = pista.getCapabilities?.() || {}, a = pista.getSettings();
+    const c = pista.getCapabilities?.() || {};
     if (c.focusMode?.includes('continuous')) await ajustar({ focusMode: 'continuous' });
     const z = caja.querySelector('#zo'), zoom = c.zoom?.max > c.zoom?.min;
     z.parentElement.hidden = !zoom;
@@ -54,18 +54,34 @@ const Lector = (() => {
     const li = caja.querySelector('#li'); li.hidden = !c.torch; li.dataset.on = ''; li.textContent = 'Linterna';
     li.onclick = () => { const on = !li.dataset.on; li.dataset.on = on ? '1' : ''; li.textContent = on ? 'Apagar linterna' : 'Linterna'; ajustar({ torch: on }); };
     video.onclick = async () => { if (c.focusMode?.includes('single-shot')) { await ajustar({ focusMode: 'single-shot' }); setTimeout(() => c.focusMode.includes('continuous') && ajustar({ focusMode: 'continuous' }), 1500); } };
-    const L = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput' && !/front|frontal|delantera|user/i.test(d.label)), le = caja.querySelector('#le');
-    le.hidden = L.length < 2;
-    le.onclick = async () => { const i = L.findIndex(d => d.deviceId === a.deviceId), n = L[(i + 1) % L.length].deviceId; localStorage.lente = n; try { await abrir(n); } catch { cerrar(); } };
     activo = true; previo = ''; ciclo(turno);
   }
-  async function iniciar(el, leer, pausa, existe) {
-    caja = el; alLeer = leer; enPausa = pausa; conocido = existe;
-    caja.innerHTML = `<div class="vis"><video playsinline muted autoplay></video><i></i></div>
-      <p class="g">Aleja el celular unos 15 a 20 cm. Si se ve borroso, tócalo en la pantalla o prueba con otra cámara.</p>
-      <label hidden>Zoom<input type="range" id="zo"></label><div class="row"><button id="li" hidden>Linterna</button><button id="le" hidden>Otra cámara</button></div>`;
-    video = caja.querySelector('video');
+  const traseras = async () => (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput' && !/front|frontal|delantera|user/i.test(d.label));
+  // Elige una sola vez el lente que enfoca de forma continua y tiene linterna (el principal en casi todos los celulares).
+  async function elegirLente() {
+    if (localStorage.lente) return;
+    const L = await traseras(); if (L.length < 2) return;
+    turno++; pista?.stop();
+    let mejor = null;
+    for (const d of L) try {
+      const s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { deviceId: { exact: d.deviceId } } }), p = s.getVideoTracks()[0], c = p.getCapabilities?.() || {}; p.stop();
+      const n = (c.focusMode?.includes('continuous') ? 4 : 0) + (c.torch ? 2 : 0) + Math.min(1, (c.width?.max || 0) / 5000);
+      if (!mejor || n > mejor.n) mejor = { n, id: d.deviceId };
+    } catch { }
+    if (mejor) localStorage.lente = mejor.id;
     await abrir(localStorage.lente);
+  }
+  async function otroLente() { // solo desde Opciones, por si la elección automática falla
+    const L = await traseras(); if (L.length < 2) return false;
+    localStorage.lente = L[(L.findIndex(d => d.deviceId === localStorage.lente) + 1) % L.length].deviceId; return true;
+  }
+  async function iniciar(el, leer, pausa, existe, alCerrar) {
+    caja = el; alLeer = leer; enPausa = pausa; conocido = existe;
+    caja.innerHTML = `<div class="vis"><video playsinline muted autoplay></video><i></i><button id="xc">✕ Cerrar cámara</button><button id="li" hidden>Linterna</button></div>
+      <label hidden>Zoom<input type="range" id="zo"></label>`;
+    caja.querySelector('#xc').onclick = alCerrar;
+    video = caja.querySelector('video');
+    await abrir(localStorage.lente); await elegirLente();
     try { bloqueo = await navigator.wakeLock?.request('screen'); } catch { }
   }
   function cerrar() { activo = false; turno++; pista?.stop(); pista = null; if (video) video.srcObject = null; bloqueo?.release().catch(() => { }); bloqueo = null; if (caja) caja.innerHTML = ''; }
@@ -79,5 +95,5 @@ const Lector = (() => {
     }
     return '';
   }
-  return { iniciar, cerrar, foto, get activo() { return activo; } };
+  return { iniciar, cerrar, foto, otroLente, get activo() { return activo; } };
 })();

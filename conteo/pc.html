@@ -21,6 +21,9 @@ button:focus-visible{outline:3px solid #7fc4ae;outline-offset:1px}
 #qr svg{width:100%;max-width:270px;height:auto;display:block;margin:0 auto}
 table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:9px 6px;border-bottom:1px solid var(--b)}th{font-size:14px;color:var(--g)}
 td:last-child,th:last-child{text-align:right;white-space:nowrap}
+td:first-child{width:44px}input[type=checkbox]{width:22px;height:22px;accent-color:var(--v);cursor:pointer;vertical-align:middle}td label{display:block;cursor:pointer}
+#le{max-height:52vh;overflow:auto}th{position:sticky;top:0;background:#fff}
+#ok,#pr{border-radius:10px;padding:12px 14px;background:#e4f3ed;margin:0 0 14px;font-weight:600}#pr{margin:14px 0 0}#pr p{margin:0}#ok.mal{background:#fde8e4}
 .ac{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
 iframe{width:100%;height:900px;border:1px solid var(--b);border-radius:12px;background:#fff}
 [hidden]{display:none!important}
@@ -37,8 +40,10 @@ iframe{width:100%;height:900px;border:1px solid var(--b);border-radius:12px;back
   <button id="bn">Desenlazar celular</button>
 </div>
 <div>
-  <section><h2 id="te">Etiquetas por imprimir</h2><p class="g" id="ae"></p><div id="le"></div>
-    <div class="ac"><button class="p" id="bp" disabled>Preparar etiquetas</button><button id="bi" hidden>Ya se imprimieron</button></div></section>
+  <section><p id="ok" role="status" hidden></p><h2 id="te">Etiquetas por imprimir</h2><p class="g" id="ae"></p>
+    <label id="lt" hidden><input type="checkbox" id="todos"> Ver también los contados que no marqué</label><div id="le"></div>
+    <div class="ac"><button class="p" id="bp" disabled>Imprimir etiquetas</button></div>
+    <div id="pr" hidden><p>¿Salieron bien las etiquetas?</p><div class="ac"><button class="p" id="bi">Sí, ya se imprimieron</button><button id="br">Imprimir otra vez</button></div></div></section>
   <iframe id="fr" title="Página de etiquetas" hidden></iframe>
 </div>
 </main>
@@ -72,6 +77,14 @@ function abrir() {
       if (m.t === 'base') { C = { ...m.base, items: {} }; }
       else if (m.t === 'item' && C) C.items[m.k] = m.i;
       else if (m.t === 'quita' && C) delete C.items[m.k];
+      else if (m.t === 'fin') { // el celular dice cuánto mandó; aquí se cuenta lo que llegó
+        const v = Object.values(C?.items || {}), r = { n: v.length, u: v.reduce((s, i) => s + i.cantidad, 0), e: v.filter(i => i.etiqueta).length, f: v.filter(i => i.foto).length };
+        const bien = ['n', 'u', 'e', 'f'].every(x => r[x] === m[x]);
+        if (bien) await A.guardar('conteo', C);
+        c.send({ t: 'recibido', ok: bien, ...r });
+        $('ok').hidden = false; $('ok').className = bien ? '' : 'mal';
+        $('ok').textContent = bien ? `Conteo completo recibido a las ${new Date().toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' })}: ${r.n} productos, ${r.u} unidades.` : 'El conteo llegó incompleto. Vuelve a enviarlo desde el celular.';
+      }
       else if (m.t === 'visto') { impresas = impresas.filter(k => !m.ks.includes(k)); await A.guardar('impresas', impresas); }
       else if (m.t === 'stockok') { stockPend = null; $('msgStock').textContent = m.ok ? 'El celular ya tiene el stock.' : 'El celular conservó el conteo que tenía abierto.'; }
       clearTimeout(tg); tg = setTimeout(() => { A.guardar('conteo', C); ver(); }, 150);
@@ -85,20 +98,27 @@ function abrir() {
   });
 }
 let tg;
-const porImprimir = () => Object.entries(C?.items || {}).filter(([k, i]) => i.etiqueta && !impresas.includes(k));
+const elegido = new Map(); // lo que se marcó o desmarcó a mano en esta pantalla
+const listo = i => !i.nuevo && i.p?.pv > 0, marcado = (k, i) => elegido.get(k) ?? (i.etiqueta && !impresas.includes(k));
+const elegidas = () => Object.entries(C?.items || {}).filter(([k, i]) => listo(i) && marcado(k, i));
 function ver() {
-  const T = porImprimir(), L = T.filter(([, i]) => !i.nuevo && i.p?.pv > 0), F = T.length - L.length, n = Object.keys(C?.items || {}).length;
+  const T = Object.entries(C?.items || {}), pide = ([k, i]) => i.etiqueta && !impresas.includes(k), n = T.length, L = elegidas();
+  const V = T.filter(x => listo(x[1]) && ($('todos').checked || pide(x) || elegido.get(x[0]))).sort((a, b) => a[1].p.n.localeCompare(b[1].p.n)), F = T.filter(x => pide(x) && !listo(x[1]));
   document.title = (L.length ? `(${L.length}) ` : '') + 'Etiquetas desde el celular';
-  $('te').textContent = L.length ? `${L.length} etiquetas por imprimir` : 'No hay etiquetas por imprimir';
-  $('ae').textContent = (L.length ? '' : 'En el celular, marca “Le falta etiqueta de precio” y aparecerá aquí. ') + (F ? `${F} productos nuevos o sin precio esperan: primero hay que crearlos en Bsale.` : '');
-  $('le').innerHTML = L.length ? '<table><tr><th>Producto</th><th>SKU</th><th>Precio</th></tr>' + L.map(([k, i]) => `<tr><td>${esc(i.p.n)}</td><td>${esc(k)}</td><td>S/ ${i.p.pv.toFixed(2)}</td></tr>`).join('') + '</table>' : '';
-  $('bp').disabled = !L.length; $('bi').hidden = !preparadas.length;
+  $('te').textContent = 'Etiquetas por imprimir'; $('lt').hidden = !n;
+  $('ae').textContent = (V.length ? 'Desmarca las que no quieras imprimir. ' : 'En el celular, marca “Le falta etiqueta de precio” y aparecerán aquí. ') + (F.length ? `Esperan ${F.length} productos nuevos o sin precio, hasta crearlos en Bsale: ${F.map(([k, i]) => i.nombre || i.p?.n || k).join(', ')}.` : '');
+  $('le').innerHTML = V.length ? `<table><tr><th><input type="checkbox" id="tt" aria-label="Marcar todas" ${V.every(x => marcado(...x)) ? 'checked' : ''}></th><th>Producto</th><th>SKU</th><th>Precio</th></tr>` + V.map(([k, i]) => `<tr><td><input type="checkbox" id="c${esc(k)}" data-k="${esc(k)}" ${marcado(k, i) ? 'checked' : ''}></td><td><label for="c${esc(k)}">${esc(i.p.n)}</label></td><td>${esc(k)}</td><td>S/ ${i.p.pv.toFixed(2)}</td></tr>`).join('') + '</table>' : '';
+  $('bp').disabled = !L.length || !!preparadas.length; $('bp').textContent = L.length === 1 ? 'Imprimir 1 etiqueta' : `Imprimir ${L.length || ''} etiquetas`.replace('  ', ' '); $('pr').hidden = !preparadas.length;
   $('tc').textContent = n ? `${n} productos contados. El archivo se guarda en Descargas.` : 'Aún no llega ningún conteo.'; $('bg').disabled = !n;
 }
 
+$('le').onchange = e => { const t = e.target; for (const x of t.id === 'tt' ? $('le').querySelectorAll('[data-k]') : [t]) elegido.set(x.dataset.k, t.checked); ver(); };
+$('todos').onchange = ver;
+
 // Carga solo estos productos en la página de etiquetas de siempre, sin modificarla.
+let boton = null;
 $('bp').onclick = async () => {
-  const L = porImprimir().filter(([, i]) => !i.nuevo && i.p?.pv > 0);
+  const L = elegidas();
   const ws = XLSX.utils.aoa_to_sheet([['Tipo de Producto', 'Producto', 'Código de barras', 'SKU', 'Precio Venta Bruto'],
     ...L.map(([k, i]) => [i.p.t, i.p.n, i.codigos?.at(-1) || i.p.cb, k, i.p.pv])]);
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Etiquetas');
@@ -113,11 +133,13 @@ $('bp').onclick = async () => {
     (await espera(() => [...w.document.querySelectorAll('button')].find(b => /Añadir todo el archivo/.test(b.textContent)))).click();
     const imp = await espera(() => [...w.document.querySelectorAll('button')].find(b => new RegExp(`Imprimir\\s+${L.length}\\s`).test(b.textContent)));
     preparadas = L.map(([k]) => k);
-    imp.scrollIntoView({ block: 'center' });
+    boton = imp; imp.click(); // abre la ventana de impresión; la página queda abajo por si hay que ajustar algo
   } catch { $('ae').textContent = 'No se pudo cargar la página de etiquetas. Vuelve a intentarlo.'; $('bp').disabled = false; return; }
   ver();
 };
+$('br').onclick = () => boton?.click();
 $('bi').onclick = async () => {
+  for (const k of preparadas) elegido.delete(k);
   impresas = [...new Set([...impresas, ...preparadas])]; preparadas = []; await A.guardar('impresas', impresas);
   if (con?.open) con.send({ t: 'impresas', ks: impresas });
   $('fr').hidden = true; ver();

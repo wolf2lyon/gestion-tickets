@@ -30,9 +30,10 @@ label.c{display:flex;gap:10px;align-items:center;font-weight:500;font-size:16px;
 .it{width:100%;text-align:left;font-weight:500;display:flex;justify-content:space-between;gap:12px;align-items:center;border:0;border-bottom:1px solid var(--b);border-radius:0;padding:12px 4px;background:none}
 .it b{font-size:20px;font-variant-numeric:tabular-nums}
 .it span{min-width:0;overflow-wrap:anywhere}
-#cam{margin-bottom:12px}#cam p{margin:8px 0}
+#cam{margin-bottom:12px;position:sticky;top:0;z-index:3;background:var(--f);padding:4px 0}
+#xc,#li{position:absolute;border:0}#xc{top:10px;right:10px;background:#b3372f;color:#fff;box-shadow:0 2px 8px #0007}#li{bottom:10px;right:10px;background:#ffffffe6}
 .vis{position:relative;aspect-ratio:4/3;background:#000;border-radius:12px;overflow:hidden}.vis video{width:100%;height:100%;object-fit:cover;display:block}
-.vis i{position:absolute;inset:24% 5%;border:3px solid #fff;border-radius:10px;pointer-events:none}.vis.ok i{border-color:#4be0a8;background:#4be0a833}
+.vis i{position:absolute;inset:26% 5% 24%;border:3px solid #fff;border-radius:10px;pointer-events:none}.vis.ok i{border-color:#4be0a8;background:#4be0a833}
 input[type=range]{padding:0;border:0;background:none;accent-color:var(--v)}
 nav{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid var(--b);padding:10px 16px calc(10px + env(safe-area-inset-bottom));display:flex;gap:8px;max-width:640px;margin:auto}
 nav button{flex:1}
@@ -66,12 +67,12 @@ img.f{max-width:100%;max-height:180px;border-radius:10px;margin-top:8px;display:
   <div class="card"><h2 id="tit"></h2><div id="lis"></div></div>
 </section>
 </main>
-<nav id="nav" hidden><button id="bMas">Opciones</button><button class="p" id="bEnv">Enviar conteo</button></nav>
+<nav id="nav" hidden><button id="bMas">Opciones</button><button class="p" id="bEnv">Enviar a la computadora</button></nav>
 <dialog id="dlg"></dialog>
 <div id="msg" role="status" hidden></div>
 <script src="vendor/xlsx.full.min.js"></script>
 <script src="vendor/zxing_reader.js"></script>
-<script src="camara.js?v=5"></script>
+<script src="camara.js?v=6"></script>
 <script src="vendor/peerjs.min.js"></script>
 <script src="comun.js?v=4"></script>
 <script>
@@ -158,10 +159,9 @@ function ver(){$('ini').hidden=!!S;$('tra').hidden=$('nav').hidden=!S;if(!S)retu
     $('sq').onclick=()=>{delete S.items[k];actual=null;indexar();guardar();$('dlg').close();ver()}}}
 $('lis').onclick=e=>{const b=e.target.closest('[data-k]');if(b){actual=b.dataset.k;ver();$('act').scrollIntoView({behavior:'smooth',block:'center'})}};
 
-function apagar(){Lector.cerrar();$('cam').hidden=true;$('bCam').textContent='Escanear con la cámara'}
-$('bCam').onclick=async()=>{if(!$('cam').hidden)return apagar();
-  $('cam').hidden=false;$('bCam').textContent='Cerrar cámara';
-  try{await Lector.iniciar($('cam'),escaneado,pausa,c=>idx.has(cod(c)))}
+function apagar(){Lector.cerrar();$('cam').hidden=true;$('bCam').hidden=false}
+$('bCam').onclick=async()=>{$('cam').hidden=false;$('bCam').hidden=true;
+  try{await Lector.iniciar($('cam'),escaneado,pausa,c=>idx.has(cod(c)),apagar)}
   catch(e){apagar();aviso(e.name==='NotAllowedError'?'Falta permitir la cámara en el navegador.':'No pude abrir la cámara. Usa la foto del código.')}};
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&!$('cam').hidden)apagar()});
 $('bFoto').onclick=()=>{if(!$('cam').hidden)apagar();$('fFoto').click()};
@@ -176,8 +176,10 @@ function enviar(){if(!pc?.open||!S)return;
   if(base!==S.creado){const{items,...b}=paquete();pc.send({t:'base',base:b});base=S.creado;enviado={}}
   for(const[k,i]of Object.entries(S.items)){const h=[i.cantidad,i.etiqueta,i.ultimo,i.codigos.join()].join('|');if(enviado[k]!==h){pc.send({t:'item',k,i:conInfo(k,i)});enviado[k]=h}}
   for(const k of Object.keys(enviado))if(!S.items[k]){pc.send({t:'quita',k});delete enviado[k]}}
-const est=t=>$('est').textContent=t;
+const est=t=>{$('est').textContent=t};
 function recibir(m){
+  if(m.t==='recibido'){clearTimeout(espera);if(!m.ok)return fallo('Llegó incompleto.');
+    abrir(`<h2>Tu computadora recibió todo</h2><p><b>${m.n}</b> productos, <b>${m.u}</b> unidades y <b>${m.e}</b> para etiqueta.</p><p class="g">Sigue en la computadora: ahí eliges qué etiquetas imprimir.</p><button class="p w" data-x>Listo</button>`)}
   if(m.t==='impresas'){for(const k of m.ks)if(S?.items[k])S.items[k].etiqueta=false;pc.send({t:'visto',ks:m.ks});guardar();ver();aviso(m.ks.length+' etiquetas impresas')}
   if(m.t==='stock'){const si=async()=>{$('dlg').close();await cargar(m.archivo,m.filtro,m.productos);pc?.send({t:'stockok',ok:true})};
     if(!S||!Object.keys(S.items).length)return si();
@@ -190,19 +192,31 @@ function enlazar(){const h=/^#pc=([\w-]+)\.(\w+)$/.exec(location.hash);
   const[idPc,clave]=localStorage.enlace.split('.');peer?.destroy();est('Buscando computadora…');
   const yo=peer=new Peer();
   yo.on('open',()=>{const c=yo.connect(idPc,{reliable:true});
-    c.on('open',()=>{pc=c;base='';enviado={};c.send({t:'hola',clave});est('Computadora enlazada');enviar()});
+    c.on('open',()=>{pc=c;base='';enviado={};c.send({t:'hola',clave});est('Computadora enlazada');pendiente?$('bEnv').click():enviar()});
     c.on('data',recibir);c.on('close',()=>{if(pc===c){pc=null;est('Computadora desconectada')}})});
   yo.on('error',()=>{if(yo===peer&&!pc?.open)est('Computadora no abierta')})}
 setInterval(enlazar,9000);document.addEventListener('visibilitychange',()=>document.hidden||enlazar());addEventListener('hashchange',()=>{pc?.close();pc=null;enlazar()});
 
 function paquete(){const{productos,...r}=S;return{...r,app:'conteo-luz-de-vida',exportado:new Date().toISOString(),
   stockAlContar:Object.fromEntries(productos.map(p=>[p.sku,p.st])),items:S.items}}
-$('bEnv').onclick=async()=>{if(!Object.keys(S.items).length)return aviso('Todavía no hay nada contado');
+const totales=I=>{const v=Object.values(I);return{n:v.length,u:v.reduce((s,i)=>s+i.cantidad,0),e:v.filter(i=>i.etiqueta).length,f:v.filter(i=>i.foto).length}};
+let espera=0,pendiente=false;
+$('bEnv').onclick=()=>{if(!Object.keys(S.items).length)return aviso('Todavía no hay nada contado');if(!$('cam').hidden)apagar();
+  if(!pc?.open){pendiente=true;enlazar();
+    abrir(`<h2>Esperando a tu computadora…</h2><p>${localStorage.enlace?'Abre en la computadora la pantalla “Etiquetas desde el celular”.':'Falta enlazarla: abre en la computadora la pantalla “Etiquetas desde el celular” y apunta la cámara de tu celular al código QR.'} El conteo se enviará solo apenas se conecte.</p><button class="p w" data-x>Seguir contando</button><p></p><button class="w" id="co">Guardar una copia de respaldo</button>`);
+    $('co').onclick=()=>{$('dlg').close();compartir()};return}
+  pendiente=false;
+  // Se reenvía todo y la computadora compara los totales: así se sabe si llegó completo.
+  base='';enviado={};try{enviar();pc.send({t:'fin',...totales(S.items)})}catch{return fallo('Se cortó la conexión.')}abrir('<h2>Enviando a la computadora…</h2><p>No cierres esta pantalla.</p>');
+  clearTimeout(espera);espera=setTimeout(()=>fallo('La computadora no respondió.'),45000)};
+function fallo(t){clearTimeout(espera);abrir(`<h2>No se confirmó el envío</h2><p>${t} Tu conteo sigue guardado aquí.</p><button class="p w" id="re2">Enviar otra vez</button><p></p><button class="w" data-x>Cerrar</button>`);$('re2').onclick=()=>{$('dlg').close();$('bEnv').click()}}
+async function compartir(){
   const d=new Date(),z=n=>String(n).padStart(2,'0'),n=`conteo-${d.getFullYear()}-${z(d.getMonth()+1)}-${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}.txt`;
   const f=new File([JSON.stringify(paquete())],n,{type:'text/plain'});
   if(navigator.canShare?.({files:[f]})&&/Android|iPhone|iPad/i.test(navigator.userAgent)){try{await navigator.share({files:[f],title:n});return}catch(e){if(e.name==='AbortError')return}}
-  const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=n;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),9e3);aviso('Archivo guardado: '+n)};
-$('bMas').onclick=()=>{abrir(`<h2>Opciones</h2><p class="g">Archivo: ${esc(S.archivo)}</p><button class="w d" id="nw">Empezar un conteo nuevo</button><p></p><button class="w" data-x>Cerrar</button>`);
+  const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=n;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),9e3);aviso('Archivo guardado: '+n)}
+$('bMas').onclick=()=>{abrir(`<h2>Opciones</h2><p class="g">Archivo: ${esc(S.archivo)}</p><button class="w" id="ol">La cámara no enfoca: usar otro lente</button><p></p><button class="w d" id="nw">Empezar un conteo nuevo</button><p></p><button class="w" data-x>Cerrar</button>`);
+  $('ol').onclick=async()=>{const si=await Lector.otroLente();$('dlg').close();if(!$('cam').hidden)apagar();aviso(si?'Listo. Abre la cámara otra vez.':'Este celular solo ofrece una cámara trasera.')};
   $('nw').onclick=()=>{abrir(`<h2>¿Borrar este conteo?</h2><p>Hay ${Object.keys(S.items).length} productos contados. Envíalo antes si aún no lo hiciste, porque no se puede recuperar.</p><button class="p w" id="sn">Borrar y empezar</button><p></p><button class="w" data-x>Cancelar</button>`);
     $('sn').onclick=async()=>{S=null;actual=null;await A.borrar('s');$('dlg').close();ver()}}};
 A.leer('s').then(s=>{S=s||null;indexar();ver()}).catch(()=>ver()).then(enlazar);
