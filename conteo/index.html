@@ -170,16 +170,41 @@ $('fFoto').onchange=async e=>{const a=e.target.files[0];e.target.value='';if(!a)
 
 
 // ---- Enlace con la computadora: directo entre equipos; el servidor de PeerJS solo los presenta.
-let peer=null,pc=null,enviado={},base='';
+// Cada producto viaja con una huella. La computadora compara huellas y pide solo lo que le falta.
+const VERSION=2;let peer=null,pc=null,enviado={},base='',desde=0;
 const conInfo=(k,i)=>{const p=prod(k);return p?{...i,p:{n:p.n,cb:p.cb,pv:p.pv,t:p.t}}:i};
+const huella=i=>{const t=JSON.stringify({...i,foto:i.foto?i.foto.length+i.foto.slice(-24):''});let h=5381;for(let x=0;x<t.length;x++)h=(h*33^t.charCodeAt(x))>>>0;return h.toString(36)+t.length};
+const mandar=k=>{const i=S.items[k],h=huella(i);enviado[k]=h;pc.send({t:'item',k,i:conInfo(k,i),h})};
 function enviar(){if(!pc?.open||!S)return;
-  if(base!==S.creado){const{items,...b}=paquete();pc.send({t:'base',base:b});base=S.creado;enviado={}}
-  for(const[k,i]of Object.entries(S.items)){const h=[i.cantidad,i.etiqueta,i.ultimo,i.codigos.join()].join('|');if(enviado[k]!==h){pc.send({t:'item',k,i:conInfo(k,i)});enviado[k]=h}}
+  if(base!==S.creado)return sincronizar();
+  for(const[k,i]of Object.entries(S.items))if(enviado[k]!==huella(i))mandar(k);
   for(const k of Object.keys(enviado))if(!S.items[k]){pc.send({t:'quita',k});delete enviado[k]}}
+
+let env=null; // envío con pantalla: {vez, total}
+let cola=[],vuelo=0,reloj=0;
+function sincronizar(){if(!pc?.open||!S)return;const{items,...b}=paquete();base=S.creado;cola=[];vuelo=0;
+  const h={};for(const[k,i]of Object.entries(items))h[k]=enviado[k]=huella(i);
+  try{pc.send({t:'lista',base:b,h,fin:!!env})}catch{}
+  vigilar()}
+function seguir(){while(vuelo<4&&cola.length){const k=cola.shift();if(!S.items[k])continue;vuelo++;mandar(k)}
+  if(!vuelo&&!cola.length)sincronizar()}
+// El plazo se renueva con cada respuesta: un envío largo no falla mientras avance.
+function vigilar(){clearTimeout(reloj);if(!env)return;reloj=setTimeout(sinRespuesta,vuelo?20000:5000*(env.vez+1))}
+function sinRespuesta(){if(!env)return;
+  if(pc?.open&&!pc.version)return fallo('La pantalla de tu computadora es una versión anterior. Recárgala con la tecla F5 y se enviará solo.');
+  if(++env.vez>3)return fallo('No logro comunicarme con la computadora. Revisa que la pantalla “Etiquetas desde el celular” esté abierta y que ambos tengan internet.');
+  progreso('La conexión se cortó. Reconectando…');pendiente=true;reconectar();vigilar()}
+function reconectar(){const v=pc;pc=null;desde=0;try{v?.close()}catch{}enlazar()}
+const progreso=t=>{const p=$('pro');if(p)p.textContent=t};
 const est=t=>{$('est').textContent=t};
 function recibir(m){
-  if(m.t==='recibido'){clearTimeout(espera);if(!m.ok)return fallo('Llegó incompleto.');
-    abrir(`<h2>Tu computadora recibió todo</h2><p><b>${m.n}</b> productos, <b>${m.u}</b> unidades y <b>${m.e}</b> para etiqueta.</p><p class="g">Sigue en la computadora: ahí eliges qué etiquetas imprimir.</p><button class="p w" data-x>Listo</button>`)}
+  pc.vivo=Date.now();
+  if(m.t==='version'){pc.version=m.v}
+  if(m.t==='pide'){vigilar();
+    if(m.ks.length){cola=m.ks;if(env){env.total=m.ks.length;progreso(`Enviando 0 de ${env.total}…`)}return seguir()}
+    if(env&&m.fin){env=null;pendiente=false;clearTimeout(reloj);
+      abrir(`<h2>Tu computadora recibió todo</h2><p><b>${m.n}</b> productos, <b>${m.u}</b> unidades y <b>${m.e}</b> para etiqueta.</p><p class="g">Sigue en la computadora: ahí eliges qué etiquetas imprimir.</p><button class="p w" data-x>Listo</button>`)}}
+  if(m.t==='llego'&&vuelo){vuelo--;vigilar();if(env)progreso(`Enviando ${env.total-cola.length-vuelo} de ${env.total}…`);seguir()}
   if(m.t==='impresas'){for(const k of m.ks)if(S?.items[k])S.items[k].etiqueta=false;pc.send({t:'visto',ks:m.ks});guardar();ver();aviso(m.ks.length+' etiquetas impresas')}
   if(m.t==='stock'){const si=async()=>{$('dlg').close();await cargar(m.archivo,m.filtro,m.productos);pc?.send({t:'stockok',ok:true})};
     if(!S||!Object.keys(S.items).length)return si();
@@ -188,28 +213,29 @@ function recibir(m){
 function enlazar(){const h=/^#pc=([\w-]+)\.(\w+)$/.exec(location.hash);
   if(h){localStorage.enlace=h[1]+'.'+h[2];history.replaceState(null,'',location.pathname)}
   if(!localStorage.enlace)return est('');
-  if(pc?.open||document.hidden)return;
+  if(document.hidden)return;
+  // Una conexión que quedó dormida sigue diciendo que está abierta: se comprueba con un saludo.
+  if(pc?.open){if(pc.version&&Date.now()-pc.vivo>25000){const v=pc;pc=null;try{v.close()}catch{}}else{try{pc.send({t:'eco'})}catch{}return}}
+  if(Date.now()-desde<20000)return;desde=Date.now();
   const[idPc,clave]=localStorage.enlace.split('.');peer?.destroy();est('Buscando computadora…');
   const yo=peer=new Peer();
   yo.on('open',()=>{const c=yo.connect(idPc,{reliable:true});
-    c.on('open',()=>{pc=c;base='';enviado={};c.send({t:'hola',clave});est('Computadora enlazada');pendiente?$('bEnv').click():enviar()});
-    c.on('data',recibir);c.on('close',()=>{if(pc===c){pc=null;est('Computadora desconectada')}})});
-  yo.on('error',()=>{if(yo===peer&&!pc?.open)est('Computadora no abierta')})}
-setInterval(enlazar,9000);document.addEventListener('visibilitychange',()=>document.hidden||enlazar());addEventListener('hashchange',()=>{pc?.close();pc=null;enlazar()});
+    c.on('open',()=>{pc=c;pc.vivo=Date.now();base='';enviado={};c.send({t:'hola',clave,v:VERSION});est('Computadora enlazada');if(pendiente&&!env)$('bEnv').click();else sincronizar()});
+    c.on('data',m=>{if(pc===c)recibir(m)});c.on('close',()=>{if(pc===c){pc=null;desde=0;est('Computadora desconectada');if(env){pendiente=true;enlazar()}}})});
+  yo.on('error',()=>{if(yo===peer&&!pc?.open){desde=0;est('Computadora no abierta')}})}
+setInterval(enlazar,9000);document.addEventListener('visibilitychange',()=>document.hidden||enlazar());addEventListener('hashchange',reconectar);
 
 function paquete(){const{productos,...r}=S;return{...r,app:'conteo-luz-de-vida',exportado:new Date().toISOString(),
   stockAlContar:Object.fromEntries(productos.map(p=>[p.sku,p.st])),items:S.items}}
 const totales=I=>{const v=Object.values(I);return{n:v.length,u:v.reduce((s,i)=>s+i.cantidad,0),e:v.filter(i=>i.etiqueta).length,f:v.filter(i=>i.foto).length}};
-let espera=0,pendiente=false;
+let pendiente=false;
 $('bEnv').onclick=()=>{if(!Object.keys(S.items).length)return aviso('Todavía no hay nada contado');if(!$('cam').hidden)apagar();
   if(!pc?.open){pendiente=true;enlazar();
     abrir(`<h2>Esperando a tu computadora…</h2><p>${localStorage.enlace?'Abre en la computadora la pantalla “Etiquetas desde el celular”.':'Falta enlazarla: abre en la computadora la pantalla “Etiquetas desde el celular” y apunta la cámara de tu celular al código QR.'} El conteo se enviará solo apenas se conecte.</p><button class="p w" data-x>Seguir contando</button><p></p><button class="w" id="co">Guardar una copia de respaldo</button>`);
     $('co').onclick=()=>{$('dlg').close();compartir()};return}
-  pendiente=false;
-  // Se reenvía todo y la computadora compara los totales: así se sabe si llegó completo.
-  base='';enviado={};try{enviar();pc.send({t:'fin',...totales(S.items)})}catch{return fallo('Se cortó la conexión.')}abrir('<h2>Enviando a la computadora…</h2><p>No cierres esta pantalla.</p>');
-  clearTimeout(espera);espera=setTimeout(()=>fallo('La computadora no respondió.'),45000)};
-function fallo(t){clearTimeout(espera);abrir(`<h2>No se confirmó el envío</h2><p>${t} Tu conteo sigue guardado aquí.</p><button class="p w" id="re2">Enviar otra vez</button><p></p><button class="w" data-x>Cerrar</button>`);$('re2').onclick=()=>{$('dlg').close();$('bEnv').click()}}
+  pendiente=false;env={vez:0,total:0};abrir('<h2>Enviando a la computadora…</h2><p id="pro">Comprobando qué falta…</p><button class="w" id="cx">Cancelar</button>');
+  $('cx').onclick=()=>{env=null;pendiente=false;$('dlg').close()};sincronizar()};
+function fallo(t){clearTimeout(reloj);env=null;pendiente=true;abrir(`<h2>Aún no se confirma el envío</h2><p>${t}</p><p class="g">Tu conteo sigue guardado aquí.</p><button class="p w" id="re2">Enviar otra vez</button><p></p><button class="w" data-x>Cerrar</button>`);$('re2').onclick=()=>{$('dlg').close();$('bEnv').click()}}
 async function compartir(){
   const d=new Date(),z=n=>String(n).padStart(2,'0'),n=`conteo-${d.getFullYear()}-${z(d.getMonth()+1)}-${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}.txt`;
   const f=new File([JSON.stringify(paquete())],n,{type:'text/plain'});

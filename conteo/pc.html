@@ -23,7 +23,7 @@ table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:9px 6px;
 td:last-child,th:last-child{text-align:right;white-space:nowrap}
 td:first-child{width:44px}input[type=checkbox]{width:22px;height:22px;accent-color:var(--v);cursor:pointer;vertical-align:middle}td label{display:block;cursor:pointer}
 #le{max-height:52vh;overflow:auto}th{position:sticky;top:0;background:#fff}
-#ok,#pr{border-radius:10px;padding:12px 14px;background:#e4f3ed;margin:0 0 14px;font-weight:600}#pr{margin:14px 0 0}#pr p{margin:0}#ok.mal{background:#fde8e4}
+#ok,#pr{border-radius:10px;padding:12px 14px;background:#e4f3ed;margin:0 0 14px;font-weight:600}#pr{margin:14px 0 0}#pr p{margin:0}
 .ac{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
 iframe{width:100%;height:900px;border:1px solid var(--b);border-radius:12px;background:#fff}
 [hidden]{display:none!important}
@@ -55,6 +55,7 @@ iframe{width:100%;height:900px;border:1px solid var(--b);border-radius:12px;back
 const $ = i => document.getElementById(i), A = almacen('conteo-pc');
 let id = localStorage.pcId, clave = localStorage.pcClave;
 if (!id || !clave) { id = localStorage.pcId = 'ldv-' + azar(12); clave = localStorage.pcClave = azar(16); }
+const VERSION = 2;
 let C = null, con = null, preparadas = [], impresas = [], stockPend = null;   // C = conteo recibido
 const estado = (t, si) => { $('est').textContent = t; $('est').className = si ? 'si' : ''; $('sqr').hidden = !!si || !!localStorage.pcYa; };
 
@@ -69,22 +70,24 @@ function abrir() {
     c.on('data', async m => {
       if (!ok) { // la primera respuesta debe traer la clave del QR
         if (m?.t !== 'hola' || m.clave !== clave) return c.close();
-        ok = true; con = c; localStorage.pcYa = '1'; estado('Celular conectado', true);
+        // El celular tiene una versión más nueva: esta pantalla se actualiza sola, una vez.
+        if (m.v > VERSION && sessionStorage.act !== String(m.v)) { sessionStorage.act = m.v; return location.reload(); }
+        ok = true; const antes = con; con = c; if (antes && antes !== c) antes.close(); c.send({ t: 'version', v: VERSION }); localStorage.pcYa = '1'; estado('Celular conectado', true);
         if (impresas.length) c.send({ t: 'impresas', ks: impresas });
         if (stockPend) c.send(stockPend);
         return;
       }
-      if (m.t === 'base') { C = { ...m.base, items: {} }; }
-      else if (m.t === 'item' && C) C.items[m.k] = m.i;
-      else if (m.t === 'quita' && C) delete C.items[m.k];
-      else if (m.t === 'fin') { // el celular dice cuánto mandó; aquí se cuenta lo que llegó
-        const v = Object.values(C?.items || {}), r = { n: v.length, u: v.reduce((s, i) => s + i.cantidad, 0), e: v.filter(i => i.etiqueta).length, f: v.filter(i => i.foto).length };
-        const bien = ['n', 'u', 'e', 'f'].every(x => r[x] === m[x]);
-        if (bien) await A.guardar('conteo', C);
-        c.send({ t: 'recibido', ok: bien, ...r });
-        $('ok').hidden = false; $('ok').className = bien ? '' : 'mal';
-        $('ok').textContent = bien ? `Conteo completo recibido a las ${new Date().toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' })}: ${r.n} productos, ${r.u} unidades.` : 'El conteo llegó incompleto. Vuelve a enviarlo desde el celular.';
+      if (m.t === 'eco') return c.send({ t: 'eco' });
+      if (m.t === 'lista') { // huellas de todo el conteo: se responde con lo que falta
+        const mismo = C?.creado === m.base.creado, items = mismo ? C.items : {}, h = mismo ? C.h || {} : {};
+        for (const k of Object.keys(items)) if (!(k in m.h)) { delete items[k]; delete h[k]; }
+        C = { ...m.base, items, h };
+        const ks = Object.keys(m.h).filter(k => !items[k] || h[k] !== m.h[k]), v = Object.values(items), u = v.reduce((s, i) => s + i.cantidad, 0);
+        c.send({ t: 'pide', ks, fin: m.fin, n: v.length, u, e: v.filter(i => i.etiqueta).length });
+        if (m.fin && !ks.length) { $('ok').hidden = false; $('ok').textContent = `Conteo completo recibido a las ${new Date().toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' })}: ${v.length} productos, ${u} unidades.`; }
       }
+      else if (m.t === 'item' && C) { C.items[m.k] = m.i; (C.h ??= {})[m.k] = m.h; c.send({ t: 'llego', k: m.k }); }
+      else if (m.t === 'quita' && C) { delete C.items[m.k]; delete C.h?.[m.k]; }
       else if (m.t === 'visto') { impresas = impresas.filter(k => !m.ks.includes(k)); await A.guardar('impresas', impresas); }
       else if (m.t === 'stockok') { stockPend = null; $('msgStock').textContent = m.ok ? 'El celular ya tiene el stock.' : 'El celular conservó el conteo que tenía abierto.'; }
       clearTimeout(tg); tg = setTimeout(() => { A.guardar('conteo', C); ver(); }, 150);
@@ -147,7 +150,7 @@ $('bi').onclick = async () => {
 $('bg').onclick = () => {
   const d = new Date(), z = n => String(n).padStart(2, '0'), a = document.createElement('a');
   const items = Object.fromEntries(Object.entries(C.items).map(([k, { p, ...i }]) => [k, i]));
-  a.href = URL.createObjectURL(new Blob([JSON.stringify({ ...C, items, exportado: d.toISOString() })], { type: 'text/plain' }));
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({ ...C, h: undefined, items, exportado: d.toISOString() })], { type: 'text/plain' }));
   a.download = `conteo-${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}.txt`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 9e3);
 };
 $('bs').onclick = () => $('fs').click();
