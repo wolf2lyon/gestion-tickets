@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#136b57">
+<title>Conteo de inventario</title>
+<style>
+:root{--v:#136b57;--vs:#e8f3ee;--t:#15292b;--g:#5d6f70;--b:#d9e2df;--f:#f4f7f6;--r:#b3372f;--a:#8a5a00;--as:#fff4dc}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.4 system-ui,"Segoe UI",Roboto,sans-serif;color:var(--t);background:var(--f);padding-bottom:96px}
+header{background:#fff;border-bottom:1px solid var(--b);padding:12px 16px;display:flex;justify-content:space-between;align-items:center;gap:12px}
+h1{font-size:18px;margin:0}h2{font-size:17px;margin:0 0 8px}
+main{max-width:640px;margin:0 auto;padding:16px}
+small,.g{color:var(--g);font-size:14px}
+button,input,select,textarea{font:inherit;color:inherit}
+button{min-height:48px;border-radius:10px;border:1px solid var(--b);background:#fff;padding:10px 16px;font-weight:600;cursor:pointer}
+button.p{background:var(--v);border-color:var(--v);color:#fff}
+button.w{width:100%}button.d{color:var(--r)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #7fc4ae;outline-offset:1px}
+input,select{width:100%;min-height:48px;border:1px solid #a9b8b4;border-radius:10px;padding:10px 12px;background:#fff}
+input[type=checkbox]{width:22px;min-height:22px;height:22px;flex:none}
+label{display:block;font-weight:600;font-size:14px;margin:12px 0 4px}
+label.c{display:flex;gap:10px;align-items:center;font-weight:500;font-size:16px;min-height:44px}
+.card{background:#fff;border:1px solid var(--b);border-radius:12px;padding:16px;margin-bottom:12px}
+.row{display:flex;gap:8px;align-items:center}.row>*{flex:1}.row>.n{flex:none}
+.q{display:flex;align-items:center;gap:8px}.q input{width:84px;text-align:center;font-size:20px;font-weight:700}.q button{width:52px;padding:0;font-size:22px}
+.tag{display:inline-block;font-size:12px;font-weight:700;border-radius:6px;padding:2px 7px;background:var(--vs);color:var(--v)}
+.tag.a{background:var(--as);color:var(--a)}
+.it{width:100%;text-align:left;font-weight:500;display:flex;justify-content:space-between;gap:12px;align-items:center;border:0;border-bottom:1px solid var(--b);border-radius:0;padding:12px 4px;background:none}
+.it b{font-size:20px;font-variant-numeric:tabular-nums}
+.it span{min-width:0;overflow-wrap:anywhere}
+#cam{border-radius:12px;overflow:hidden;background:#000;margin-bottom:12px}
+nav{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid var(--b);padding:10px 16px calc(10px + env(safe-area-inset-bottom));display:flex;gap:8px;max-width:640px;margin:auto}
+nav button{flex:1}
+dialog{border:0;border-radius:16px;padding:20px;width:min(94vw,560px);max-height:90vh;overflow:auto;color:var(--t)}
+dialog::backdrop{background:#0b1d1caa}
+#msg{position:fixed;top:12px;left:50%;transform:translateX(-50%);background:var(--t);color:#fff;border-radius:10px;padding:10px 16px;z-index:9;max-width:92vw}
+[hidden]{display:none!important}
+img.f{max-width:100%;max-height:180px;border-radius:10px;margin-top:8px;display:block}
+</style>
+</head>
+<body>
+<header><h1>Conteo de inventario</h1><small id="est" role="status"></small></header>
+<main>
+<section id="ini" class="card" hidden>
+  <h2>Carga tu stock actual</h2>
+  <p class="g">El Excel “Stock actual” de Bsale, sin filtros, para que aparezcan también los productos en cero. Se queda en este celular.</p>
+  <button class="p w" id="bArch">Elegir archivo de stock</button>
+  <p class="g">O envíalo desde la computadora, en la pantalla “Etiquetas desde el celular”.</p>
+  <input type="file" id="arch" accept=".xlsx,.xls" hidden>
+</section>
+<section id="tra" hidden>
+  <div id="cam" hidden></div>
+  <div class="card">
+    <button class="p w" id="bCam">Escanear con la cámara</button>
+    <form id="fCod"><label for="cod">Código, SKU o nombre</label>
+    <div class="row"><input id="cod" autocomplete="off" placeholder="Escribe o usa tu lector"><button class="n">Buscar</button></div></form>
+    <div id="res"></div>
+  </div>
+  <div class="card" id="act" hidden></div>
+  <div class="card"><h2 id="tit"></h2><div id="lis"></div></div>
+</section>
+</main>
+<nav id="nav" hidden><button id="bMas">Opciones</button><button class="p" id="bEnv">Enviar conteo</button></nav>
+<dialog id="dlg"></dialog>
+<div id="msg" role="status" hidden></div>
+<script src="vendor/xlsx.full.min.js"></script>
+<script src="vendor/html5-qrcode.min.js"></script>
+<script src="vendor/peerjs.min.js"></script>
+<script src="comun.js"></script>
+<script>
+const $=i=>document.getElementById(i), A=almacen('conteo');
+const norm=s=>String(s??'').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+const cod=s=>String(s??'').trim().toUpperCase().replace(/^0+(?=.)/,''); // 0736... (EAN-13) = 736... (UPC)
+let S=null, idx=new Map(), actual=null, cam=null;
+// S = {creado, archivo, productos:[{sku,cb,n,m,t,st,pv}], items:{clave:{...}}}
+const guardar=async()=>{enviar();try{await A.guardar('s',S)}catch(e){aviso('No se pudo guardar en el celular. Envía el conteo ahora.')}};
+let tm;function aviso(t){$('msg').textContent=t;$('msg').hidden=false;clearTimeout(tm);tm=setTimeout(()=>$('msg').hidden=true,2600)}
+function indexar(){idx=new Map();if(!S)return;for(const p of S.productos)idx.set(cod(p.sku),p.sku);for(const p of S.productos)if(p.cb)idx.set(cod(p.cb),p.sku);
+  for(const[k,i]of Object.entries(S.items))for(const c of i.codigos||[])idx.set(cod(c),k)}
+const prod=k=>S.productos.find(p=>p.sku===k);
+const nombre=k=>prod(k)?.n||S.items[k]?.nombre||'Producto nuevo (con foto)';
+
+$('bArch').onclick=()=>$('arch').click();
+$('arch').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
+  try{const{productos,filtro}=leerStock(await f.arrayBuffer());await cargar(f.name,filtro,productos);
+    if(/con stock/i.test(filtro))abrir(`<h2>Este archivo está filtrado</h2><p>Solo trae productos con stock. Los que están en cero aparecerán como desconocidos. Conviene exportarlo sin filtros.</p><button class="p w" data-x>Entendido</button>`);
+  }catch(x){aviso('No reconozco ese archivo. Usa el Excel “Stock actual” de Bsale.')}};
+async function cargar(archivo,filtro,productos){S={version:1,creado:new Date().toISOString(),archivo,filtro,productos,items:{}};actual=null;indexar();await guardar();ver();aviso(productos.length+' productos cargados')}
+
+function sumar(k,n=1,code){const i=S.items[k]??={cantidad:0,codigos:[],etiqueta:false};i.cantidad=Math.max(0,i.cantidad+n);i.ultimo=new Date().toISOString();
+  if(code&&!i.codigos.includes(code)){i.codigos.push(code);idx.set(cod(code),k)}actual=k;guardar();ver();navigator.vibrate?.(60)}
+let ult='',ultT=0;
+function escaneado(c){const t=Date.now();if($('dlg').open||(c===ult&&t-ultT<1800))return;ult=c;ultT=t;codigo(c)}
+function codigo(c){const k=idx.get(cod(c));if(k){sumar(k);aviso('+1  '+nombre(k))}else desconocido(c)}
+function buscar(q){const w=norm(q).split(/\s+/).filter(Boolean);if(!w.length)return[];
+  return S.productos.map(p=>{const h=norm(p.n+' '+p.m);return[p,w.filter(x=>h.includes(x)).length]}).filter(x=>x[1]===w.length).slice(0,25).map(x=>x[0])}
+const filas=(L,a)=>L.map(p=>`<button class="it" data-${a}="${esc(p.sku)}"><span>${esc(p.n)}<br><small>${esc(p.cb)} · S/ ${p.pv.toFixed(2)} · stock ${p.st}</small></span></button>`).join('');
+$('fCod').onsubmit=e=>{e.preventDefault();const q=$('cod').value.trim();if(!q)return;const k=idx.get(cod(q));
+  if(k||/^\d{6,}$/.test(q)){$('cod').value='';$('res').innerHTML='';codigo(q)}
+  else{const L=buscar(q);$('res').innerHTML=L.length?filas(L,'sel'):`<p>Ningún producto coincide con “${esc(q)}”.</p><button class="w" id="sinCod">Agregar como producto nuevo</button>`;
+    if($('sinCod'))$('sinCod').onclick=()=>{$('res').innerHTML='';nuevo('',q)}}};
+$('res').onclick=e=>{const b=e.target.closest('[data-sel]');if(b){$('res').innerHTML='';$('cod').value='';sumar(b.dataset.sel)}};
+
+function abrir(h){$('dlg').innerHTML=h;if(!$('dlg').open)$('dlg').showModal();$('dlg').querySelectorAll('[data-x]').forEach(b=>b.onclick=()=>$('dlg').close())}
+function desconocido(c){navigator.vibrate?.([90,60,90]);
+  abrir(`<h2>Este código no está en tu sistema</h2><p class="g">${esc(c)}</p>
+  <label for="bq">¿Ya lo vendes con otro código? Búscalo por nombre</label><input id="bq" autocomplete="off" placeholder="Ej.: miel 500"><div id="br"></div>
+  <p></p><button class="p w" id="bn">Es un producto nuevo</button><p></p><button class="w" data-x>Cancelar</button>`);
+  $('bq').oninput=()=>{const q=$('bq').value.trim();$('br').innerHTML=q.length>2?(filas(buscar(q),'enl')||'<p class="g">Sin coincidencias</p>'):''};
+  $('br').onclick=e=>{const b=e.target.closest('[data-enl]');if(b){$('dlg').close();sumar(b.dataset.enl,1,c);aviso('Código nuevo enlazado')}};
+  $('bn').onclick=()=>nuevo(c)}
+async function achicar(f){const b=await createImageBitmap(f),k=Math.min(1,1100/Math.max(b.width,b.height)),c=document.createElement('canvas');c.width=b.width*k;c.height=b.height*k;c.getContext('2d').drawImage(b,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.72)}
+function nuevo(c,nom='',k0){const i=k0?S.items[k0]:{};let foto=i.foto||'';
+  const u=x=>[...new Set(S.productos.map(p=>p[x]).filter(Boolean))].sort();
+  abrir(`<form id="fn"><h2>Producto nuevo</h2><p class="g">${c?'Código '+esc(c):'Sin código de barras'}. Basta con la foto de la etiqueta y la cantidad.</p>
+  <button type="button" class="w" id="bf">Tomar foto de la etiqueta</button><input type="file" id="ff" accept="image/*" capture="environment" hidden><img class="f" id="im" alt="Foto del producto" ${foto?`src="${foto}"`:'hidden'}>
+  <label for="nq">Cantidad</label><input id="nq" type="number" inputmode="numeric" min="0" step="1" required value="${i.cantidad??1}">
+  <label for="nn">Nombre, marca y peso (opcional si hay foto)</label><input id="nn" value="${esc(i.nombre||nom)}">
+  <label for="nc">Costo por unidad en S/ (opcional)</label><input id="nc" type="number" inputmode="decimal" min="0" step="0.01" value="${i.costo??''}">
+  <label class="c"><input type="checkbox" id="ni" ${i.costoConIgv===false?'':'checked'}>El costo incluye IGV</label>
+  <label for="nt">Tipo (opcional)</label><select id="nt"><option value="">Que lo elija Claude</option>${u('t').map(t=>`<option ${t===i.tipo?'selected':''}>${esc(t)}</option>`).join('')}</select>
+  <p></p><button class="p w">Guardar y seguir contando</button><p></p><button type="button" class="w" data-x>Cancelar</button></form>`);
+  $('bf').onclick=()=>$('ff').click();
+  $('ff').onchange=async e=>{if(e.target.files[0])try{foto=await achicar(e.target.files[0]);$('im').src=foto;$('im').hidden=false}catch{aviso('No se pudo leer la foto')}};
+  $('fn').onsubmit=e=>{e.preventDefault();if(!foto&&!$('nn').value.trim())return aviso('Pon una foto o el nombre');
+    const k=k0||'NUEVO-'+Date.now();S.items[k]={...i,nuevo:true,cantidad:Math.max(0,parseInt($('nq').value)||0),codigos:i.codigos||(c?[c]:[]),nombre:$('nn').value.trim(),costo:$('nc').value===''?null:Number($('nc').value),costoConIgv:$('ni').checked,tipo:$('nt').value,foto,etiqueta:true,ultimo:new Date().toISOString()};
+    indexar();actual=k;guardar();$('dlg').close();ver();aviso('Producto nuevo guardado')}}
+
+function ver(){$('ini').hidden=!!S;$('tra').hidden=$('nav').hidden=!S;if(!S)return;
+  const E=Object.entries(S.items).sort((a,b)=>b[1].ultimo.localeCompare(a[1].ultimo));
+  
+  const nv=E.filter(e=>e[1].nuevo).length;$('tit').textContent=`${E.length} productos contados${nv?`, ${nv} nuevos`:''}`;
+  $('lis').innerHTML=E.map(([k,i])=>`<button class="it" data-k="${esc(k)}"><span>${esc(nombre(k))}<br>${i.nuevo?'<span class="tag a">Nuevo</span> ':i.codigos.length?'<span class="tag a">Código cambiado</span> ':''}${i.etiqueta?'<span class="tag">Imprimir etiqueta</span>':''}</span><b>${i.cantidad}</b></button>`).join('')||'<p class="g">Escanea el primer producto para empezar.</p>';
+  const i=S.items[actual];$('act').hidden=!i;if(!i)return;const p=prod(actual);
+  $('act').innerHTML=`<h2>${esc(nombre(actual))}</h2><p class="g">${p?`Bsale dice ${p.st} · S/ ${p.pv.toFixed(2)}`:'Aún no existe en Bsale'}</p>
+  <div class="q"><button id="me" aria-label="Quitar uno">−</button><input id="ca" type="number" inputmode="numeric" min="0" aria-label="Cantidad contada" value="${i.cantidad}"><button id="ma" aria-label="Agregar uno">+</button></div>
+  <label class="c"><input type="checkbox" id="et" ${i.etiqueta?'checked':''}>Le falta etiqueta de precio</label>
+  <div class="row">${i.nuevo?'<button id="ed">Editar datos</button>':''}<button class="d" id="qu">Quitar del conteo</button></div>`;
+  $('me').onclick=()=>sumar(actual,-1);$('ma').onclick=()=>sumar(actual,1);
+  $('ca').onchange=e=>{i.cantidad=Math.max(0,parseInt(e.target.value)||0);i.ultimo=new Date().toISOString();guardar();ver()};
+  $('et').onchange=e=>{i.etiqueta=e.target.checked;guardar();ver()};
+  if($('ed'))$('ed').onclick=()=>nuevo(i.codigos[0]||'','',actual);
+  $('qu').onclick=()=>{const k=actual;abrir(`<h2>¿Quitar ${esc(nombre(k))}?</h2><p>Se borra su cantidad de este conteo.</p><button class="p w" id="sq">Quitar</button><p></p><button class="w" data-x>Cancelar</button>`);
+    $('sq').onclick=()=>{delete S.items[k];actual=null;indexar();guardar();$('dlg').close();ver()}}}
+$('lis').onclick=e=>{const b=e.target.closest('[data-k]');if(b){actual=b.dataset.k;ver();$('act').scrollIntoView({behavior:'smooth',block:'center'})}};
+
+$('bCam').onclick=async()=>{if(cam){const c=cam;cam=null;try{await c.stop()}catch{}$('cam').hidden=true;$('bCam').textContent='Escanear con la cámara';return}
+  $('cam').hidden=false;const F=Html5QrcodeSupportedFormats;
+  try{cam=new Html5Qrcode('cam',{formatsToSupport:[F.EAN_13,F.EAN_8,F.UPC_A,F.UPC_E,F.CODE_128,F.CODE_39,F.ITF,F.QR_CODE],experimentalFeatures:{useBarCodeDetectorIfSupported:true},verbose:false});
+    await cam.start({facingMode:'environment'},{fps:12,qrbox:(w,h)=>({width:Math.floor(w*.85),height:Math.floor(Math.min(h*.5,180))})},escaneado,()=>{});$('bCam').textContent='Cerrar cámara'}
+  catch(e){cam=null;$('cam').hidden=true;aviso('No pude abrir la cámara. Revisa el permiso del navegador.')}};
+
+// ---- Enlace con la computadora: directo entre equipos; el servidor de PeerJS solo los presenta.
+let peer=null,pc=null,enviado={},base='';
+const conInfo=(k,i)=>{const p=prod(k);return p?{...i,p:{n:p.n,cb:p.cb,pv:p.pv,t:p.t}}:i};
+function enviar(){if(!pc?.open||!S)return;
+  if(base!==S.creado){const{items,...b}=paquete();pc.send({t:'base',base:b});base=S.creado;enviado={}}
+  for(const[k,i]of Object.entries(S.items)){const h=[i.cantidad,i.etiqueta,i.ultimo,i.codigos.join()].join('|');if(enviado[k]!==h){pc.send({t:'item',k,i:conInfo(k,i)});enviado[k]=h}}
+  for(const k of Object.keys(enviado))if(!S.items[k]){pc.send({t:'quita',k});delete enviado[k]}}
+const est=t=>$('est').textContent=t;
+function recibir(m){
+  if(m.t==='impresas'){for(const k of m.ks)if(S?.items[k])S.items[k].etiqueta=false;pc.send({t:'visto',ks:m.ks});guardar();ver();aviso(m.ks.length+' etiquetas impresas')}
+  if(m.t==='stock'){const si=async()=>{$('dlg').close();await cargar(m.archivo,m.filtro,m.productos);pc?.send({t:'stockok',ok:true})};
+    if(!S||!Object.keys(S.items).length)return si();
+    abrir(`<h2>Llegó un stock nuevo de la computadora</h2><p>Usarlo borra este conteo de ${Object.keys(S.items).length} productos y empieza uno nuevo.</p><button class="p w" id="ss">Empezar conteo nuevo</button><p></p><button class="w" id="sno">Seguir con este conteo</button>`);
+    $('ss').onclick=si;$('sno').onclick=()=>{$('dlg').close();pc?.send({t:'stockok',ok:false})}}}
+function enlazar(){const h=/^#pc=([\w-]+)\.(\w+)$/.exec(location.hash);
+  if(h){localStorage.enlace=h[1]+'.'+h[2];history.replaceState(null,'',location.pathname)}
+  if(!localStorage.enlace)return est('');
+  if(pc?.open||document.hidden)return;
+  const[idPc,clave]=localStorage.enlace.split('.');peer?.destroy();est('Buscando computadora…');
+  const yo=peer=new Peer();
+  yo.on('open',()=>{const c=yo.connect(idPc,{reliable:true});
+    c.on('open',()=>{pc=c;base='';enviado={};c.send({t:'hola',clave});est('Computadora enlazada');enviar()});
+    c.on('data',recibir);c.on('close',()=>{if(pc===c){pc=null;est('Computadora desconectada')}})});
+  yo.on('error',()=>{if(yo===peer&&!pc?.open)est('Computadora no abierta')})}
+setInterval(enlazar,9000);document.addEventListener('visibilitychange',()=>document.hidden||enlazar());addEventListener('hashchange',()=>{pc?.close();pc=null;enlazar()});
+
+function paquete(){const{productos,...r}=S;return{...r,app:'conteo-luz-de-vida',exportado:new Date().toISOString(),
+  stockAlContar:Object.fromEntries(productos.map(p=>[p.sku,p.st])),items:S.items}}
+$('bEnv').onclick=async()=>{if(!Object.keys(S.items).length)return aviso('Todavía no hay nada contado');
+  const d=new Date(),z=n=>String(n).padStart(2,'0'),n=`conteo-${d.getFullYear()}-${z(d.getMonth()+1)}-${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}.txt`;
+  const f=new File([JSON.stringify(paquete())],n,{type:'text/plain'});
+  if(navigator.canShare?.({files:[f]})&&/Android|iPhone|iPad/i.test(navigator.userAgent)){try{await navigator.share({files:[f],title:n});return}catch(e){if(e.name==='AbortError')return}}
+  const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=n;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),9e3);aviso('Archivo guardado: '+n)};
+$('bMas').onclick=()=>{abrir(`<h2>Opciones</h2><p class="g">Archivo: ${esc(S.archivo)}</p><button class="w d" id="nw">Empezar un conteo nuevo</button><p></p><button class="w" data-x>Cerrar</button>`);
+  $('nw').onclick=()=>{abrir(`<h2>¿Borrar este conteo?</h2><p>Hay ${Object.keys(S.items).length} productos contados. Envíalo antes si aún no lo hiciste, porque no se puede recuperar.</p><button class="p w" id="sn">Borrar y empezar</button><p></p><button class="w" data-x>Cancelar</button>`);
+    $('sn').onclick=async()=>{S=null;actual=null;await A.borrar('s');$('dlg').close();ver()}}};
+A.leer('s').then(s=>{S=s||null;indexar();ver()}).catch(()=>ver()).then(enlazar);
+navigator.storage?.persist?.();
+if('serviceWorker'in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>

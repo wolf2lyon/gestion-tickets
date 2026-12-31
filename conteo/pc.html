@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Etiquetas desde el celular</title>
+<style>
+:root{--v:#136b57;--t:#15292b;--g:#5d6f70;--b:#d9e2df;--f:#f4f7f6}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.45 system-ui,"Segoe UI",sans-serif;color:var(--t);background:var(--f)}
+header{background:#fff;border-bottom:1px solid var(--b);padding:14px 24px;display:flex;justify-content:space-between;align-items:center;gap:16px}
+h1{font-size:20px;margin:0}h2{font-size:18px;margin:0 0 6px}
+#est{font-weight:600}#est.si{color:var(--v)}
+main{max-width:1180px;margin:0 auto;padding:20px 24px;display:grid;grid-template-columns:330px 1fr;gap:20px;align-items:start}
+@media(max-width:860px){main{grid-template-columns:1fr}}
+section{background:#fff;border:1px solid var(--b);border-radius:12px;padding:20px;margin-bottom:16px}
+p{margin:0 0 12px}.g{color:var(--g);font-size:14px}
+button{font:inherit;font-weight:600;min-height:44px;border-radius:10px;border:1px solid var(--b);background:#fff;color:inherit;padding:8px 16px;cursor:pointer}
+button.p{background:var(--v);border-color:var(--v);color:#fff}button:disabled{opacity:.5;cursor:default}
+button:focus-visible{outline:3px solid #7fc4ae;outline-offset:1px}
+#qr svg{width:100%;max-width:270px;height:auto;display:block;margin:0 auto}
+table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:9px 6px;border-bottom:1px solid var(--b)}th{font-size:14px;color:var(--g)}
+td:last-child,th:last-child{text-align:right;white-space:nowrap}
+.ac{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+iframe{width:100%;height:900px;border:1px solid var(--b);border-radius:12px;background:#fff}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><h1>Etiquetas desde el celular</h1><span id="est" role="status">Conectando…</span></header>
+<main>
+<div>
+  <section id="sqr"><h2>Enlaza tu celular</h2><p class="g">Apunta con la cámara del celular. Solo se hace una vez.</p><div id="qr"></div></section>
+  <section><h2>Stock para contar</h2><p class="g" id="msgStock">Elige el Excel “Stock actual” de Bsale, sin filtros, y pasa directo al celular.</p>
+    <button id="bs">Enviar stock al celular</button><input type="file" id="fs" accept=".xlsx,.xls" hidden></section>
+  <section><h2>Conteo</h2><p class="g" id="tc">Aún no llega ningún conteo.</p><button id="bg" disabled>Guardar conteo para Claude</button></section>
+  <button id="bn">Desenlazar celular</button>
+</div>
+<div>
+  <section><h2 id="te">Etiquetas por imprimir</h2><p class="g" id="ae"></p><div id="le"></div>
+    <div class="ac"><button class="p" id="bp" disabled>Preparar etiquetas</button><button id="bi" hidden>Ya se imprimieron</button></div></section>
+  <iframe id="fr" title="Página de etiquetas" hidden></iframe>
+</div>
+</main>
+<script src="vendor/xlsx.full.min.js"></script>
+<script src="vendor/peerjs.min.js"></script>
+<script src="vendor/qrcode.js"></script>
+<script src="comun.js"></script>
+<script>
+const $ = i => document.getElementById(i), A = almacen('conteo-pc');
+let id = localStorage.pcId, clave = localStorage.pcClave;
+if (!id || !clave) { id = localStorage.pcId = 'ldv-' + azar(12); clave = localStorage.pcClave = azar(16); }
+let C = null, con = null, preparadas = [], impresas = [], stockPend = null;   // C = conteo recibido
+const estado = (t, si) => { $('est').textContent = t; $('est').className = si ? 'si' : ''; $('sqr').hidden = !!si || !!localStorage.pcYa; };
+
+{ const q = qrcode(0, 'M'); q.addData(new URL('./', location.href).href.split('#')[0] + '#pc=' + id + '.' + clave); q.make(); $('qr').innerHTML = q.createSvgTag({ cellSize: 6, margin: 12, scalable: true }); }
+
+let peer;
+function abrir() {
+  peer = new Peer(id);
+  peer.on('open', () => con?.open || estado('Esperando al celular'));
+  peer.on('connection', c => {
+    let ok = false;
+    c.on('data', async m => {
+      if (!ok) { // la primera respuesta debe traer la clave del QR
+        if (m?.t !== 'hola' || m.clave !== clave) return c.close();
+        ok = true; con = c; localStorage.pcYa = '1'; estado('Celular conectado', true);
+        if (impresas.length) c.send({ t: 'impresas', ks: impresas });
+        if (stockPend) c.send(stockPend);
+        return;
+      }
+      if (m.t === 'base') { C = { ...m.base, items: {} }; }
+      else if (m.t === 'item' && C) C.items[m.k] = m.i;
+      else if (m.t === 'quita' && C) delete C.items[m.k];
+      else if (m.t === 'visto') { impresas = impresas.filter(k => !m.ks.includes(k)); await A.guardar('impresas', impresas); }
+      else if (m.t === 'stockok') { stockPend = null; $('msgStock').textContent = m.ok ? 'El celular ya tiene el stock.' : 'El celular conservó el conteo que tenía abierto.'; }
+      clearTimeout(tg); tg = setTimeout(() => { A.guardar('conteo', C); ver(); }, 150);
+    });
+    c.on('close', () => { if (con === c) { con = null; estado('Celular desconectado. Abre la app para volver a enlazar.'); } });
+  });
+  peer.on('disconnected', () => setTimeout(() => peer.destroyed || peer.reconnect(), 3000));
+  peer.on('error', e => {
+    if (e.type === 'unavailable-id') { estado('Esta pantalla ya está abierta en otra pestaña'); peer.destroy(); setTimeout(abrir, 6000); }
+    else if (e.type === 'network' || e.type === 'server-error') estado('Sin internet. Reintentando…');
+  });
+}
+let tg;
+const porImprimir = () => Object.entries(C?.items || {}).filter(([k, i]) => i.etiqueta && !impresas.includes(k));
+function ver() {
+  const T = porImprimir(), L = T.filter(([, i]) => !i.nuevo && i.p?.pv > 0), F = T.length - L.length, n = Object.keys(C?.items || {}).length;
+  document.title = (L.length ? `(${L.length}) ` : '') + 'Etiquetas desde el celular';
+  $('te').textContent = L.length ? `${L.length} etiquetas por imprimir` : 'No hay etiquetas por imprimir';
+  $('ae').textContent = (L.length ? '' : 'En el celular, marca “Le falta etiqueta de precio” y aparecerá aquí. ') + (F ? `${F} productos nuevos o sin precio esperan: primero hay que crearlos en Bsale.` : '');
+  $('le').innerHTML = L.length ? '<table><tr><th>Producto</th><th>SKU</th><th>Precio</th></tr>' + L.map(([k, i]) => `<tr><td>${esc(i.p.n)}</td><td>${esc(k)}</td><td>S/ ${i.p.pv.toFixed(2)}</td></tr>`).join('') + '</table>' : '';
+  $('bp').disabled = !L.length; $('bi').hidden = !preparadas.length;
+  $('tc').textContent = n ? `${n} productos contados. El archivo se guarda en Descargas.` : 'Aún no llega ningún conteo.'; $('bg').disabled = !n;
+}
+
+// Carga solo estos productos en la página de etiquetas de siempre, sin modificarla.
+$('bp').onclick = async () => {
+  const L = porImprimir().filter(([, i]) => !i.nuevo && i.p?.pv > 0);
+  const ws = XLSX.utils.aoa_to_sheet([['Tipo de Producto', 'Producto', 'Código de barras', 'SKU', 'Precio Venta Bruto'],
+    ...L.map(([k, i]) => [i.p.t, i.p.n, i.codigos?.at(-1) || i.p.cb, k, i.p.pv])]);
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Etiquetas');
+  const datos = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }), fr = $('fr');
+  $('bp').disabled = true; fr.hidden = false;
+  try {
+    await new Promise((ok, no) => { fr.onload = ok; setTimeout(no, 15000); fr.src = '../?t=' + Date.now(); });
+    const w = fr.contentWindow, espera = async f => { for (let i = 0; i < 60; i++) { const x = f(); if (x) return x; await new Promise(r => setTimeout(r, 100)); } throw 0; };
+    const inp = await espera(() => w.document.querySelector('input[type=file]'));
+    const dt = new w.DataTransfer(); dt.items.add(new w.File([datos], 'etiquetas.xlsx')); inp.files = dt.files;
+    inp.dispatchEvent(new w.Event('change', { bubbles: true }));
+    (await espera(() => [...w.document.querySelectorAll('button')].find(b => /Añadir todo el archivo/.test(b.textContent)))).click();
+    const imp = await espera(() => [...w.document.querySelectorAll('button')].find(b => new RegExp(`Imprimir\\s+${L.length}\\s`).test(b.textContent)));
+    preparadas = L.map(([k]) => k);
+    imp.scrollIntoView({ block: 'center' });
+  } catch { $('ae').textContent = 'No se pudo cargar la página de etiquetas. Vuelve a intentarlo.'; $('bp').disabled = false; return; }
+  ver();
+};
+$('bi').onclick = async () => {
+  impresas = [...new Set([...impresas, ...preparadas])]; preparadas = []; await A.guardar('impresas', impresas);
+  if (con?.open) con.send({ t: 'impresas', ks: impresas });
+  $('fr').hidden = true; ver();
+};
+$('bg').onclick = () => {
+  const d = new Date(), z = n => String(n).padStart(2, '0'), a = document.createElement('a');
+  const items = Object.fromEntries(Object.entries(C.items).map(([k, { p, ...i }]) => [k, i]));
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({ ...C, items, exportado: d.toISOString() })], { type: 'text/plain' }));
+  a.download = `conteo-${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}.txt`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 9e3);
+};
+$('bs').onclick = () => $('fs').click();
+$('fs').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try {
+    const { productos, filtro } = leerStock(await f.arrayBuffer());
+    if (/con stock/i.test(filtro)) return $('msgStock').textContent = 'Ese archivo solo trae productos con stock. Expórtalo sin filtros.';
+    stockPend = { t: 'stock', archivo: f.name, filtro, productos };
+    if (con?.open) con.send(stockPend);
+    $('msgStock').textContent = con?.open ? 'Enviando ' + productos.length + ' productos…' : 'Listo. Se enviará cuando abras la app en el celular.';
+  } catch { $('msgStock').textContent = 'No reconozco ese archivo. Usa el Excel “Stock actual” de Bsale.'; }
+};
+$('bn').onclick = () => { delete localStorage.pcId; delete localStorage.pcClave; delete localStorage.pcYa; location.reload(); };
+(async () => { C = await A.leer('conteo') || null; impresas = await A.leer('impresas') || []; ver(); abrir(); })();
+</script>
+</body>
+</html>
