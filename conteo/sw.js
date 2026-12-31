@@ -1,5 +1,5 @@
 // Red primero; si no hay internet, usa la última copia guardada.
-const C = 'conteo-v2', A = ['./', 'vendor/xlsx.full.min.js', 'vendor/html5-qrcode.min.js', 'vendor/peerjs.min.js', 'comun.js'];
+const C = 'conteo-v4', A = ['./', 'vendor/xlsx.full.min.js', 'vendor/html5-qrcode.min.js', 'vendor/peerjs.min.js', 'comun.js?v=4'];
 self.addEventListener('install', e => e.waitUntil(caches.open(C).then(c => c.addAll(A)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', e => {

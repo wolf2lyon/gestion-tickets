@@ -45,10 +45,10 @@ img.f{max-width:100%;max-height:180px;border-radius:10px;margin-top:8px;display:
 <main>
 <section id="ini" class="card" hidden>
   <h2>Carga tu stock actual</h2>
-  <p class="g">El Excel “Stock actual” de Bsale, sin filtros, para que aparezcan también los productos en cero. Se queda en este celular.</p>
+  <p class="g">El “Stock actual” de Bsale (Excel o CSV), sin filtros, para que aparezcan también los productos en cero. Se queda en este celular.</p>
   <button class="p w" id="bArch">Elegir archivo de stock</button>
   <p class="g">O envíalo desde la computadora, en la pantalla “Etiquetas desde el celular”.</p>
-  <input type="file" id="arch" accept=".xlsx,.xls" hidden>
+  <input type="file" id="arch" hidden>
 </section>
 <section id="tra" hidden>
   <div id="cam" hidden></div>
@@ -68,7 +68,7 @@ img.f{max-width:100%;max-height:180px;border-radius:10px;margin-top:8px;display:
 <script src="vendor/xlsx.full.min.js"></script>
 <script src="vendor/html5-qrcode.min.js"></script>
 <script src="vendor/peerjs.min.js"></script>
-<script src="comun.js"></script>
+<script src="comun.js?v=4"></script>
 <script>
 const $=i=>document.getElementById(i), A=almacen('conteo');
 const norm=s=>String(s??'').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
@@ -84,9 +84,10 @@ const nombre=k=>prod(k)?.n||S.items[k]?.nombre||'Producto nuevo (con foto)';
 
 $('bArch').onclick=()=>$('arch').click();
 $('arch').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
-  try{const{productos,filtro}=leerStock(await f.arrayBuffer());await cargar(f.name,filtro,productos);
+  try{const{productos,filtro}=leerStock(await bytes(f));await cargar(f.name,filtro,productos);
     if(/con stock/i.test(filtro))abrir(`<h2>Este archivo está filtrado</h2><p>Solo trae productos con stock. Los que están en cero aparecerán como desconocidos. Conviene exportarlo sin filtros.</p><button class="p w" data-x>Entendido</button>`);
-  }catch(x){aviso('No reconozco ese archivo. Usa el Excel “Stock actual” de Bsale.')}};
+  }catch(x){abrir(`<h2>No se pudo cargar el stock</h2><p>${esc(x.message)}</p><p class="g">Archivo: ${esc(f.name)} (${Math.ceil(f.size/1024)} KB)</p><button class="p w" data-x>Entendido</button>`)}};
+async function bytes(f){try{return await f.arrayBuffer()}catch{throw new Error('El celular no pudo abrir el archivo. Si está en Drive o WhatsApp, guárdalo primero en Descargas.')}}
 async function cargar(archivo,filtro,productos){S={version:1,creado:new Date().toISOString(),archivo,filtro,productos,items:{}};actual=null;indexar();await guardar();ver();aviso(productos.length+' productos cargados')}
 
 function sumar(k,n=1,code){const i=S.items[k]??={cantidad:0,codigos:[],etiqueta:false};i.cantidad=Math.max(0,i.cantidad+n);i.ultimo=new Date().toISOString();

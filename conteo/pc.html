@@ -31,8 +31,8 @@ iframe{width:100%;height:900px;border:1px solid var(--b);border-radius:12px;back
 <main>
 <div>
   <section id="sqr"><h2>Enlaza tu celular</h2><p class="g">Apunta con la cámara del celular. Solo se hace una vez.</p><div id="qr"></div></section>
-  <section><h2>Stock para contar</h2><p class="g" id="msgStock">Elige el Excel “Stock actual” de Bsale, sin filtros, y pasa directo al celular.</p>
-    <button id="bs">Enviar stock al celular</button><input type="file" id="fs" accept=".xlsx,.xls" hidden></section>
+  <section><h2>Stock para contar</h2><p class="g" id="msgStock">Elige el “Stock actual” de Bsale (Excel o CSV), sin filtros, y pasa directo al celular.</p>
+    <button id="bs">Enviar stock al celular</button><input type="file" id="fs" hidden></section>
   <section><h2>Conteo</h2><p class="g" id="tc">Aún no llega ningún conteo.</p><button id="bg" disabled>Guardar conteo para Claude</button></section>
   <button id="bn">Desenlazar celular</button>
 </div>
@@ -45,7 +45,7 @@ iframe{width:100%;height:900px;border:1px solid var(--b);border-radius:12px;back
 <script src="vendor/xlsx.full.min.js"></script>
 <script src="vendor/peerjs.min.js"></script>
 <script src="vendor/qrcode.js"></script>
-<script src="comun.js"></script>
+<script src="comun.js?v=4"></script>
 <script>
 const $ = i => document.getElementById(i), A = almacen('conteo-pc');
 let id = localStorage.pcId, clave = localStorage.pcClave;
@@ -137,7 +137,7 @@ $('fs').onchange = async e => {
     stockPend = { t: 'stock', archivo: f.name, filtro, productos };
     if (con?.open) con.send(stockPend);
     $('msgStock').textContent = con?.open ? 'Enviando ' + productos.length + ' productos…' : 'Listo. Se enviará cuando abras la app en el celular.';
-  } catch { $('msgStock').textContent = 'No reconozco ese archivo. Usa el Excel “Stock actual” de Bsale.'; }
+  } catch (x) { $('msgStock').textContent = x.message; }
 };
 $('bn').onclick = () => { delete localStorage.pcId; delete localStorage.pcClave; delete localStorage.pcYa; location.reload(); };
 (async () => { C = await A.leer('conteo') || null; impresas = await A.leer('impresas') || []; ver(); abrir(); })();
