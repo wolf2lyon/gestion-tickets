@@ -22,7 +22,7 @@ button:focus-visible{outline:3px solid #7fc4ae;outline-offset:1px}
 table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:9px 6px;border-bottom:1px solid var(--b)}th{font-size:14px;color:var(--g)}
 td:last-child,th:last-child{text-align:right;white-space:nowrap}
 td:first-child{width:44px}input[type=checkbox]{width:22px;height:22px;accent-color:var(--v);cursor:pointer;vertical-align:middle}td label{display:block;cursor:pointer}
-#le{max-height:52vh;overflow:auto}th{position:sticky;top:0;background:#fff}
+.nm td,.nm th{width:auto!important;white-space:normal!important;text-align:left!important;position:static}#le{max-height:52vh;overflow:auto}th{position:sticky;top:0;background:#fff}
 #ok,#pr{border-radius:10px;padding:12px 14px;background:#e4f3ed;margin:0 0 14px;font-weight:600}#pr{margin:14px 0 0}#pr p{margin:0}
 .ac{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
 iframe{width:100%;height:900px;border:1px solid var(--b);border-radius:12px;background:#fff}
@@ -44,6 +44,7 @@ iframe{width:100%;height:900px;border:1px solid var(--b);border-radius:12px;back
     <label id="lt" hidden><input type="checkbox" id="todos"> Ver también los contados que no marqué</label><div id="le"></div>
     <div class="ac"><button class="p" id="bp" disabled>Imprimir etiquetas</button></div>
     <div id="pr" hidden><p>¿Salieron bien las etiquetas?</p><div class="ac"><button class="p" id="bi">Sí, ya se imprimieron</button><button id="br">Imprimir otra vez</button></div></div></section>
+  <section id="sn" hidden><h2 id="tn"></h2><p class="g">Las etiquetas ya salen con el nombre correcto. En Bsale se cambian cuando le pases el conteo a Claude.</p><div id="ln"></div></section>
   <iframe id="fr" title="Página de etiquetas" hidden></iframe>
 </div>
 </main>
@@ -55,7 +56,7 @@ iframe{width:100%;height:900px;border:1px solid var(--b);border-radius:12px;back
 const $ = i => document.getElementById(i), A = almacen('conteo-pc');
 let id = localStorage.pcId, clave = localStorage.pcClave;
 if (!id || !clave) { id = localStorage.pcId = 'ldv-' + azar(12); clave = localStorage.pcClave = azar(16); }
-const VERSION = 2;
+const VERSION = 3;
 let C = null, con = null, preparadas = [], impresas = [], stockPend = null;   // C = conteo recibido
 const estado = (t, si) => { $('est').textContent = t; $('est').className = si ? 'si' : ''; $('sqr').hidden = !!si || !!localStorage.pcYa; };
 
@@ -101,17 +102,20 @@ function abrir() {
   });
 }
 let tg;
+const nom = i => i.nombreNuevo || i.p.n;
 const elegido = new Map(); // lo que se marcó o desmarcó a mano en esta pantalla
 const listo = i => !i.nuevo && i.p?.pv > 0, marcado = (k, i) => elegido.get(k) ?? (i.etiqueta && !impresas.includes(k));
 const elegidas = () => Object.entries(C?.items || {}).filter(([k, i]) => listo(i) && marcado(k, i));
 function ver() {
   const T = Object.entries(C?.items || {}), pide = ([k, i]) => i.etiqueta && !impresas.includes(k), n = T.length, L = elegidas();
-  const V = T.filter(x => listo(x[1]) && ($('todos').checked || pide(x) || elegido.get(x[0]))).sort((a, b) => a[1].p.n.localeCompare(b[1].p.n)), F = T.filter(x => pide(x) && !listo(x[1]));
+  const V = T.filter(x => listo(x[1]) && ($('todos').checked || pide(x) || elegido.get(x[0]))).sort((a, b) => nom(a[1]).localeCompare(nom(b[1]))), F = T.filter(x => pide(x) && !listo(x[1]));
   document.title = (L.length ? `(${L.length}) ` : '') + 'Etiquetas desde el celular';
   $('te').textContent = 'Etiquetas por imprimir'; $('lt').hidden = !n;
   $('ae').textContent = (V.length ? 'Desmarca las que no quieras imprimir. ' : 'En el celular, marca “Le falta etiqueta de precio” y aparecerán aquí. ') + (F.length ? `Esperan ${F.length} productos nuevos o sin precio, hasta crearlos en Bsale: ${F.map(([k, i]) => i.nombre || i.p?.n || k).join(', ')}.` : '');
-  $('le').innerHTML = V.length ? `<table><tr><th><input type="checkbox" id="tt" aria-label="Marcar todas" ${V.every(x => marcado(...x)) ? 'checked' : ''}></th><th>Producto</th><th>SKU</th><th>Precio</th></tr>` + V.map(([k, i]) => `<tr><td><input type="checkbox" id="c${esc(k)}" data-k="${esc(k)}" ${marcado(k, i) ? 'checked' : ''}></td><td><label for="c${esc(k)}">${esc(i.p.n)}</label></td><td>${esc(k)}</td><td>S/ ${i.p.pv.toFixed(2)}</td></tr>`).join('') + '</table>' : '';
+  $('le').innerHTML = V.length ? `<table><tr><th><input type="checkbox" id="tt" aria-label="Marcar todas" ${V.every(x => marcado(...x)) ? 'checked' : ''}></th><th>Producto</th><th>SKU</th><th>Precio</th></tr>` + V.map(([k, i]) => `<tr><td><input type="checkbox" id="c${esc(k)}" data-k="${esc(k)}" ${marcado(k, i) ? 'checked' : ''}></td><td><label for="c${esc(k)}">${esc(nom(i))}</label></td><td>${esc(k)}</td><td>S/ ${i.p.pv.toFixed(2)}</td></tr>`).join('') + '</table>' : '';
   $('bp').disabled = !L.length || !!preparadas.length; $('bp').textContent = L.length === 1 ? 'Imprimir 1 etiqueta' : `Imprimir ${L.length || ''} etiquetas`.replace('  ', ' '); $('pr').hidden = !preparadas.length;
+  const M = T.filter(x => x[1].nombreNuevo && x[1].p); $('sn').hidden = !M.length; $('tn').textContent = `Nombres por corregir en Bsale: ${M.length}`;
+  $('ln').innerHTML = '<table class="nm"><tr><th>SKU</th><th>Dice</th><th>Debe decir</th></tr>' + M.map(([k, i]) => `<tr><td>${esc(k)}</td><td>${esc(i.p.n)}</td><td>${esc(i.nombreNuevo)}</td></tr>`).join('') + '</table>';
   $('tc').textContent = n ? `${n} productos contados. El archivo se guarda en Descargas.` : 'Aún no llega ningún conteo.'; $('bg').disabled = !n;
 }
 
@@ -123,7 +127,7 @@ let boton = null;
 $('bp').onclick = async () => {
   const L = elegidas();
   const ws = XLSX.utils.aoa_to_sheet([['Tipo de Producto', 'Producto', 'Código de barras', 'SKU', 'Precio Venta Bruto'],
-    ...L.map(([k, i]) => [i.p.t, i.p.n, i.codigos?.at(-1) || i.p.cb, k, i.p.pv])]);
+    ...L.map(([k, i]) => [i.p.t, nom(i), i.codigos?.at(-1) || i.p.cb, k, i.p.pv])]);
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Etiquetas');
   const datos = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }), fr = $('fr');
   $('bp').disabled = true; fr.hidden = false;

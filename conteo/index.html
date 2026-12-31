@@ -13,7 +13,7 @@ header{background:#fff;border-bottom:1px solid var(--b);padding:12px 16px;displa
 h1{font-size:18px;margin:0}h2{font-size:17px;margin:0 0 8px}
 main{max-width:640px;margin:0 auto;padding:16px}
 small,.g{color:var(--g);font-size:14px}
-button,input,select,textarea{font:inherit;color:inherit}
+button,input,select,textarea{font:inherit;color:inherit}textarea{width:100%;padding:10px 12px;border:1px solid var(--b);border-radius:10px;background:#fff}
 button{min-height:48px;border-radius:10px;border:1px solid var(--b);background:#fff;padding:10px 16px;font-weight:600;cursor:pointer}
 button.p{background:var(--v);border-color:var(--v);color:#fff}
 button.w{width:100%}button.d{color:var(--r)}
@@ -86,7 +86,7 @@ let tm;function aviso(t){$('msg').textContent=t;$('msg').hidden=false;clearTimeo
 function indexar(){idx=new Map();if(!S)return;for(const p of S.productos)idx.set(cod(p.sku),p.sku);for(const p of S.productos)if(p.cb)idx.set(cod(p.cb),p.sku);
   for(const[k,i]of Object.entries(S.items))for(const c of i.codigos||[])idx.set(cod(c),k)}
 const prod=k=>S.productos.find(p=>p.sku===k);
-const nombre=k=>prod(k)?.n||S.items[k]?.nombre||'Producto nuevo (con foto)';
+const nombre=k=>S.items[k]?.nombreNuevo||prod(k)?.n||S.items[k]?.nombre||'Producto nuevo (con foto)';
 
 $('bArch').onclick=()=>$('arch').click();
 $('arch').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
@@ -145,20 +145,30 @@ function ver(){$('ini').hidden=!!S;$('tra').hidden=$('nav').hidden=!S;if(!S)retu
   const E=Object.entries(S.items).sort((a,b)=>b[1].ultimo.localeCompare(a[1].ultimo));
   
   const nv=E.filter(e=>e[1].nuevo).length;$('tit').textContent=`${E.length} productos contados${nv?`, ${nv} nuevos`:''}`;
-  $('lis').innerHTML=E.map(([k,i])=>`<button class="it" data-k="${esc(k)}"><span>${esc(nombre(k))}<br>${i.nuevo?'<span class="tag a">Nuevo</span> ':i.codigos.length?'<span class="tag a">Código cambiado</span> ':''}${i.etiqueta?'<span class="tag">Imprimir etiqueta</span>':''}</span><b>${i.cantidad}</b></button>`).join('')||'<p class="g">Escanea el primer producto para empezar.</p>';
+  $('lis').innerHTML=E.map(([k,i])=>`<button class="it" data-k="${esc(k)}"><span>${esc(nombre(k))}<br>${i.nuevo?'<span class="tag a">Nuevo</span> ':i.codigos.length?'<span class="tag a">Código cambiado</span> ':''}${i.nombreNuevo?'<span class="tag a">Nombre corregido</span> ':''}${i.etiqueta?'<span class="tag">Imprimir etiqueta</span>':''}</span><b>${i.cantidad}</b></button>`).join('')||'<p class="g">Escanea el primer producto para empezar.</p>';
   const i=S.items[actual];$('act').hidden=!i;if(!i)return;const p=prod(actual);
-  $('act').innerHTML=`<h2>${esc(nombre(actual))}</h2><p class="g">${p?`Bsale dice ${p.st} · S/ ${p.pv.toFixed(2)}`:'Aún no existe en Bsale'}</p>
+  $('act').innerHTML=`<h2>${esc(nombre(actual))}</h2><p class="g">${p?`Bsale dice ${p.st} · S/ ${p.pv.toFixed(2)}`:'Aún no existe en Bsale'}</p>${i.nombreNuevo?`<p class="g">En Bsale figura: ${esc(p?.n)}</p>`:''}
   <div class="q"><button id="me" aria-label="Quitar uno">−</button><input id="ca" type="number" inputmode="numeric" min="0" aria-label="Cantidad contada" value="${i.cantidad}"><button id="ma" aria-label="Agregar uno">+</button></div>
   <label class="c"><input type="checkbox" id="et" ${i.etiqueta?'checked':''}>Le falta etiqueta de precio</label>
-  <div class="row">${i.nuevo?'<button id="ed">Editar datos</button>':''}<button class="d" id="qu">Quitar del conteo</button></div>`;
+  ${p?`<label class="c"><input type="checkbox" id="nm" ${i.nombreNuevo?'checked':''}>El nombre está mal</label>`:''}
+  <div class="row">${i.nombreNuevo?'<button id="en">Editar nombre</button>':''}${i.nuevo?'<button id="ed">Editar datos</button>':''}<button class="d" id="qu">Quitar del conteo</button></div>`;
   $('me').onclick=()=>sumar(actual,-1);$('ma').onclick=()=>sumar(actual,1);
   $('ca').onchange=e=>{i.cantidad=Math.max(0,parseInt(e.target.value)||0);i.ultimo=new Date().toISOString();guardar();ver()};
   $('et').onchange=e=>{i.etiqueta=e.target.checked;guardar();ver()};
+  if($('nm'))$('nm').onchange=e=>{if(e.target.checked){e.target.checked=false;return corregir(actual)}delete i.nombreNuevo;guardar();ver();aviso('Se deja el nombre de Bsale')};
+  if($('en'))$('en').onclick=()=>corregir(actual);
   if($('ed'))$('ed').onclick=()=>nuevo(i.codigos[0]||'','',actual);
   $('qu').onclick=()=>{const k=actual;abrir(`<h2>¿Quitar ${esc(nombre(k))}?</h2><p>Se borra su cantidad de este conteo.</p><button class="p w" id="sq">Quitar</button><p></p><button class="w" data-x>Cancelar</button>`);
     $('sq').onclick=()=>{delete S.items[k];actual=null;indexar();guardar();$('dlg').close();ver()}}}
 $('lis').onclick=e=>{const b=e.target.closest('[data-k]');if(b){actual=b.dataset.k;ver();$('act').scrollIntoView({behavior:'smooth',block:'center'})}};
 
+// El nombre se corrige en una ventana: así la cámara queda en pausa y no se pierde lo escrito.
+function corregir(k){const p=prod(k),i=S.items[k];
+  abrir(`<form id="fm"><h2>Corregir nombre</h2><p class="g">En Bsale figura: ${esc(p.n)}</p><label for="nn2">Nombre correcto</label><textarea id="nn2" rows="3" maxlength="200" autocapitalize="characters" autocomplete="off">${esc(i.nombreNuevo||p.n)}</textarea>
+  <p class="g">Orden sugerido: producto, marca y peso.</p><button class="p w">Guardar nombre</button><p></p><button type="button" class="w" data-x>Cancelar</button></form>`);
+  $('fm').onsubmit=e=>{e.preventDefault();const n=$('nn2').value.replace(/\s+/g,' ').trim().toUpperCase();if(!n)return aviso('Escribe el nombre correcto');
+    if(n===p.n.replace(/\s+/g,' ').trim().toUpperCase()){delete i.nombreNuevo;aviso('Es el mismo nombre de Bsale')}else{i.nombreNuevo=n;aviso('Nombre corregido')}
+    guardar();$('dlg').close();ver()}}
 function apagar(){Lector.cerrar();$('cam').hidden=true;$('bCam').hidden=false}
 $('bCam').onclick=async()=>{$('cam').hidden=false;$('bCam').hidden=true;
   try{await Lector.iniciar($('cam'),escaneado,pausa,c=>idx.has(cod(c)),apagar)}
@@ -171,7 +181,7 @@ $('fFoto').onchange=async e=>{const a=e.target.files[0];e.target.value='';if(!a)
 
 // ---- Enlace con la computadora: directo entre equipos; el servidor de PeerJS solo los presenta.
 // Cada producto viaja con una huella. La computadora compara huellas y pide solo lo que le falta.
-const VERSION=2;let peer=null,pc=null,enviado={},base='',desde=0;
+const VERSION=3;let peer=null,pc=null,enviado={},base='',desde=0;
 const conInfo=(k,i)=>{const p=prod(k);return p?{...i,p:{n:p.n,cb:p.cb,pv:p.pv,t:p.t}}:i};
 const huella=i=>{const t=JSON.stringify({...i,foto:i.foto?i.foto.length+i.foto.slice(-24):''});let h=5381;for(let x=0;x<t.length;x++)h=(h*33^t.charCodeAt(x))>>>0;return h.toString(36)+t.length};
 const mandar=k=>{const i=S.items[k],h=huella(i);enviado[k]=h;pc.send({t:'item',k,i:conInfo(k,i),h})};
