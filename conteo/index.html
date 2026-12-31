@@ -30,7 +30,10 @@ label.c{display:flex;gap:10px;align-items:center;font-weight:500;font-size:16px;
 .it{width:100%;text-align:left;font-weight:500;display:flex;justify-content:space-between;gap:12px;align-items:center;border:0;border-bottom:1px solid var(--b);border-radius:0;padding:12px 4px;background:none}
 .it b{font-size:20px;font-variant-numeric:tabular-nums}
 .it span{min-width:0;overflow-wrap:anywhere}
-#cam{border-radius:12px;overflow:hidden;background:#000;margin-bottom:12px}
+#cam{margin-bottom:12px}#cam p{margin:8px 0}
+.vis{position:relative;aspect-ratio:4/3;background:#000;border-radius:12px;overflow:hidden}.vis video{width:100%;height:100%;object-fit:cover;display:block}
+.vis i{position:absolute;inset:24% 5%;border:3px solid #fff;border-radius:10px;pointer-events:none}.vis.ok i{border-color:#4be0a8;background:#4be0a833}
+input[type=range]{padding:0;border:0;background:none;accent-color:var(--v)}
 nav{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid var(--b);padding:10px 16px calc(10px + env(safe-area-inset-bottom));display:flex;gap:8px;max-width:640px;margin:auto}
 nav button{flex:1}
 dialog{border:0;border-radius:16px;padding:20px;width:min(94vw,560px);max-height:90vh;overflow:auto;color:var(--t)}
@@ -54,6 +57,7 @@ img.f{max-width:100%;max-height:180px;border-radius:10px;margin-top:8px;display:
   <div id="cam" hidden></div>
   <div class="card">
     <button class="p w" id="bCam">Escanear con la cámara</button>
+    <p></p><button class="w" id="bFoto">¿No lo lee? Toma una foto del código</button><input type="file" id="fFoto" accept="image/*" capture="environment" hidden>
     <form id="fCod"><label for="cod">Código, SKU o nombre</label>
     <div class="row"><input id="cod" autocomplete="off" placeholder="Escribe o usa tu lector"><button class="n">Buscar</button></div></form>
     <div id="res"></div>
@@ -66,14 +70,15 @@ img.f{max-width:100%;max-height:180px;border-radius:10px;margin-top:8px;display:
 <dialog id="dlg"></dialog>
 <div id="msg" role="status" hidden></div>
 <script src="vendor/xlsx.full.min.js"></script>
-<script src="vendor/html5-qrcode.min.js"></script>
+<script src="vendor/zxing_reader.js"></script>
+<script src="camara.js?v=5"></script>
 <script src="vendor/peerjs.min.js"></script>
 <script src="comun.js?v=4"></script>
 <script>
 const $=i=>document.getElementById(i), A=almacen('conteo');
 const norm=s=>String(s??'').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
 const cod=s=>String(s??'').trim().toUpperCase().replace(/^0+(?=.)/,''); // 0736... (EAN-13) = 736... (UPC)
-let S=null, idx=new Map(), actual=null, cam=null;
+let S=null, idx=new Map(), actual=null;
 // S = {creado, archivo, productos:[{sku,cb,n,m,t,st,pv}], items:{clave:{...}}}
 const guardar=async()=>{enviar();try{await A.guardar('s',S)}catch(e){aviso('No se pudo guardar en el celular. Envía el conteo ahora.')}};
 let tm;function aviso(t){$('msg').textContent=t;$('msg').hidden=false;clearTimeout(tm);tm=setTimeout(()=>$('msg').hidden=true,2600)}
@@ -92,25 +97,31 @@ async function cargar(archivo,filtro,productos){S={version:1,creado:new Date().t
 
 function sumar(k,n=1,code){const i=S.items[k]??={cantidad:0,codigos:[],etiqueta:false};i.cantidad=Math.max(0,i.cantidad+n);i.ultimo=new Date().toISOString();
   if(code&&!i.codigos.includes(code)){i.codigos.push(code);idx.set(cod(code),k)}actual=k;guardar();ver();navigator.vibrate?.(60)}
+// El mismo código solo vuelve a sumar si salió de la cámara al menos 1,2 segundos.
 let ult='',ultT=0;
-function escaneado(c){const t=Date.now();if($('dlg').open||(c===ult&&t-ultT<1800))return;ult=c;ultT=t;codigo(c)}
+function escaneado(c){const t=Date.now(),igual=c===ult&&t-ultT<1200;ult=c;ultT=t;if(igual)return;
+  const v=document.querySelector('.vis');v?.classList.add('ok');setTimeout(()=>v?.classList.remove('ok'),500);codigo(c)}
+const pausa=()=>{if($('dlg').open){ultT=Date.now();return true}return false};
 function codigo(c){const k=idx.get(cod(c));if(k){sumar(k);aviso('+1  '+nombre(k))}else desconocido(c)}
-function buscar(q){const w=norm(q).split(/\s+/).filter(Boolean);if(!w.length)return[];
-  return S.productos.map(p=>{const h=norm(p.n+' '+p.m);return[p,w.filter(x=>h.includes(x)).length]}).filter(x=>x[1]===w.length).slice(0,25).map(x=>x[0])}
+function buscar(q){const w=norm(q).split(/\s+/).filter(x=>x.length>1);if(!w.length)return{L:[]};
+  const T=S.productos.map(p=>{const h=norm(p.n+' '+p.m);return[p,w.filter(x=>h.includes(x)||(x.length>4&&h.includes(x.slice(0,-1)))).length]}).filter(x=>x[1]).sort((a,b)=>b[1]-a[1]);
+  const E=T.filter(x=>x[1]===w.length);return E.length?{L:E.slice(0,25).map(x=>x[0])}:{L:T.filter(x=>x[1]>=w.length/2).slice(0,8).map(x=>x[0]),casi:true}}
+// Siempre termina con la salida para un producto nuevo: buscar nunca debe frenar el conteo.
+const resultados=(q,a)=>{const{L,casi}=buscar(q);return(casi?`<p><b>${L.length?'No hay uno igual. Estos se parecen:':'No está en tu sistema.'}</b></p>`:'')+filas(L,a)
+  +`<p></p><button type="button" class="w ${L.length?'':'p'}" data-nuevo>${L.length?'Ninguno es. ':''}Agregarlo como nuevo</button>`};
 const filas=(L,a)=>L.map(p=>`<button class="it" data-${a}="${esc(p.sku)}"><span>${esc(p.n)}<br><small>${esc(p.cb)} · S/ ${p.pv.toFixed(2)} · stock ${p.st}</small></span></button>`).join('');
 $('fCod').onsubmit=e=>{e.preventDefault();const q=$('cod').value.trim();if(!q)return;const k=idx.get(cod(q));
   if(k||/^\d{6,}$/.test(q)){$('cod').value='';$('res').innerHTML='';codigo(q)}
-  else{const L=buscar(q);$('res').innerHTML=L.length?filas(L,'sel'):`<p>Ningún producto coincide con “${esc(q)}”.</p><button class="w" id="sinCod">Agregar como producto nuevo</button>`;
-    if($('sinCod'))$('sinCod').onclick=()=>{$('res').innerHTML='';nuevo('',q)}}};
-$('res').onclick=e=>{const b=e.target.closest('[data-sel]');if(b){$('res').innerHTML='';$('cod').value='';sumar(b.dataset.sel)}};
+  else $('res').innerHTML=resultados(q,'sel')};
+$('res').onclick=e=>{if(e.target.closest('[data-nuevo]')){const q=$('cod').value.trim();$('res').innerHTML='';$('cod').value='';return nuevo('',q)}const b=e.target.closest('[data-sel]');if(b){$('res').innerHTML='';$('cod').value='';sumar(b.dataset.sel)}};
 
 function abrir(h){$('dlg').innerHTML=h;if(!$('dlg').open)$('dlg').showModal();$('dlg').querySelectorAll('[data-x]').forEach(b=>b.onclick=()=>$('dlg').close())}
 function desconocido(c){navigator.vibrate?.([90,60,90]);
   abrir(`<h2>Este código no está en tu sistema</h2><p class="g">${esc(c)}</p>
   <label for="bq">¿Ya lo vendes con otro código? Búscalo por nombre</label><input id="bq" autocomplete="off" placeholder="Ej.: miel 500"><div id="br"></div>
   <p></p><button class="p w" id="bn">Es un producto nuevo</button><p></p><button class="w" data-x>Cancelar</button>`);
-  $('bq').oninput=()=>{const q=$('bq').value.trim();$('br').innerHTML=q.length>2?(filas(buscar(q),'enl')||'<p class="g">Sin coincidencias</p>'):''};
-  $('br').onclick=e=>{const b=e.target.closest('[data-enl]');if(b){$('dlg').close();sumar(b.dataset.enl,1,c);aviso('Código nuevo enlazado')}};
+  $('bq').oninput=()=>{const q=$('bq').value.trim();$('br').innerHTML=q.length>2?resultados(q,'enl'):'';$('bn').hidden=q.length>2};
+  $('br').onclick=e=>{if(e.target.closest('[data-nuevo]'))return nuevo(c,$('bq').value.trim());const b=e.target.closest('[data-enl]');if(b){$('dlg').close();sumar(b.dataset.enl,1,c);aviso('Código nuevo enlazado')}};
   $('bn').onclick=()=>nuevo(c)}
 async function achicar(f){const b=await createImageBitmap(f),k=Math.min(1,1100/Math.max(b.width,b.height)),c=document.createElement('canvas');c.width=b.width*k;c.height=b.height*k;c.getContext('2d').drawImage(b,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.72)}
 function nuevo(c,nom='',k0){const i=k0?S.items[k0]:{};let foto=i.foto||'';
@@ -147,11 +158,16 @@ function ver(){$('ini').hidden=!!S;$('tra').hidden=$('nav').hidden=!S;if(!S)retu
     $('sq').onclick=()=>{delete S.items[k];actual=null;indexar();guardar();$('dlg').close();ver()}}}
 $('lis').onclick=e=>{const b=e.target.closest('[data-k]');if(b){actual=b.dataset.k;ver();$('act').scrollIntoView({behavior:'smooth',block:'center'})}};
 
-$('bCam').onclick=async()=>{if(cam){const c=cam;cam=null;try{await c.stop()}catch{}$('cam').hidden=true;$('bCam').textContent='Escanear con la cámara';return}
-  $('cam').hidden=false;const F=Html5QrcodeSupportedFormats;
-  try{cam=new Html5Qrcode('cam',{formatsToSupport:[F.EAN_13,F.EAN_8,F.UPC_A,F.UPC_E,F.CODE_128,F.CODE_39,F.ITF,F.QR_CODE],experimentalFeatures:{useBarCodeDetectorIfSupported:true},verbose:false});
-    await cam.start({facingMode:'environment'},{fps:12,qrbox:(w,h)=>({width:Math.floor(w*.85),height:Math.floor(Math.min(h*.5,180))})},escaneado,()=>{});$('bCam').textContent='Cerrar cámara'}
-  catch(e){cam=null;$('cam').hidden=true;aviso('No pude abrir la cámara. Revisa el permiso del navegador.')}};
+function apagar(){Lector.cerrar();$('cam').hidden=true;$('bCam').textContent='Escanear con la cámara'}
+$('bCam').onclick=async()=>{if(!$('cam').hidden)return apagar();
+  $('cam').hidden=false;$('bCam').textContent='Cerrar cámara';
+  try{await Lector.iniciar($('cam'),escaneado,pausa,c=>idx.has(cod(c)))}
+  catch(e){apagar();aviso(e.name==='NotAllowedError'?'Falta permitir la cámara en el navegador.':'No pude abrir la cámara. Usa la foto del código.')}};
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&!$('cam').hidden)apagar()});
+$('bFoto').onclick=()=>{if(!$('cam').hidden)apagar();$('fFoto').click()};
+$('fFoto').onchange=async e=>{const a=e.target.files[0];e.target.value='';if(!a)return;aviso('Leyendo la foto…');
+  let c='';try{c=await Lector.foto(a)}catch{}c?codigo(c):aviso('No se ve el código en la foto. Acércalo más o escribe los números.')};
+
 
 // ---- Enlace con la computadora: directo entre equipos; el servidor de PeerJS solo los presenta.
 let peer=null,pc=null,enviado={},base='';
